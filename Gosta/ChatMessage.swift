@@ -5,10 +5,14 @@ struct ChatMessage: Identifiable {
     var role: Role
     var content: String
     var toolName: String?
+    var toolInput: String?
+    var isCollapsed: Bool = false
 
     enum Role {
         case user
         case assistant
-        case tool
+        case tool       // tool invocation (e.g. "Bash: ls -la")
+        case toolResult // tool output
+        case system     // system/init messages
     }
 }
