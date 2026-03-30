@@ -1,0 +1,13 @@
+{
+  "name": "gosta-backend",
+  "version": "0.1.0",
+  "description": "Gösta backend — bridges SwiftUI app to Claude Code via Agent SDK",
+  "type": "module",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/claude-code": "^1",
+    "ws": "^8.18.0"
+  }
+}

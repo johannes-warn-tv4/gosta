@@ -1,0 +1,7 @@
+.DS_Store
+backend/node_modules/
+backend/node-bin/
+xcuserdata/
+DerivedData/
+*.xcworkspace
+build/

@@ -1,0 +1,316 @@
+import Foundation
+import Combine
+import os
+
+private let log = Logger(subsystem: "com.gosta.app", category: "backend")
+
+/// Log file for debugging — viewable in-app and via `cat /tmp/gosta.log`
+private let logFile = URL(fileURLWithPath: "/tmp/gosta.log")
+
+private func glog(_ message: String) {
+    let line = "[\(ISO8601DateFormatter().string(from: Date()))] \(message)\n"
+    log.info("\(message)")
+    if let data = line.data(using: .utf8) {
+        if FileManager.default.fileExists(atPath: logFile.path) {
+            if let handle = try? FileHandle(forWritingTo: logFile) {
+                handle.seekToEndOfFile()
+                handle.write(data)
+                handle.closeFile()
+            }
+        } else {
+            try? data.write(to: logFile)
+        }
+    }
+}
+
+/// Manages the Node.js backend process and WebSocket connection.
+final class BackendService: ObservableObject {
+    @Published var messages: [ChatMessage] = []
+    @Published var isConnected = false
+    @Published var isProcessing = false
+    @Published var statusLog: [String] = []
+
+    private var nodeProcess: Process?
+    private var webSocket: URLSessionWebSocketTask?
+    private let port = 9876
+    private var currentQueryId: String?
+
+    func start() {
+        // Clear log file
+        try? "".write(to: logFile, atomically: true, encoding: .utf8)
+
+        glog("Gösta starting up...")
+        startNodeProcess()
+        // Give Node a moment to bind the port, then connect
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+            self.connectWebSocket()
+        }
+    }
+
+    func stop() {
+        webSocket?.cancel(with: .goingAway, reason: nil)
+        nodeProcess?.terminate()
+        nodeProcess = nil
+    }
+
+    /// Read the log file contents for display
+    var logContents: String {
+        (try? String(contentsOf: logFile, encoding: .utf8)) ?? "(no log)"
+    }
+
+    // MARK: - Send a prompt
+
+    func send(prompt: String, workingDir: String) {
+        let id = UUID().uuidString
+        currentQueryId = id
+
+        let userMsg = ChatMessage(role: .user, content: prompt)
+        DispatchQueue.main.async { self.messages.append(userMsg) }
+        DispatchQueue.main.async { self.isProcessing = true }
+
+        let payload: [String: Any] = [
+            "type": "query",
+            "id": id,
+            "prompt": prompt,
+            "workingDir": workingDir
+        ]
+
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let json = String(data: data, encoding: .utf8) else { return }
+
+        glog("Sending query: \(prompt.prefix(80))...")
+
+        webSocket?.send(.string(json)) { error in
+            if let error {
+                glog("WebSocket send error: \(error)")
+            }
+        }
+    }
+
+    func abort() {
+        guard let id = currentQueryId else { return }
+        let payload: [String: Any] = ["type": "abort", "id": id]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let json = String(data: data, encoding: .utf8) else { return }
+        webSocket?.send(.string(json)) { _ in }
+        DispatchQueue.main.async { self.isProcessing = false }
+    }
+
+    // MARK: - Node.js process
+
+    private func startNodeProcess() {
+        let process = Process()
+
+        // Find node
+        let nodePath = findNode()
+        glog("Node path: \(nodePath)")
+        glog("Node exists: \(FileManager.default.fileExists(atPath: nodePath))")
+
+        process.executableURL = URL(fileURLWithPath: nodePath)
+
+        // Find the backend script
+        let backendScript = findBackendScript()
+        glog("Backend script: \(backendScript)")
+        glog("Script exists: \(FileManager.default.fileExists(atPath: backendScript))")
+
+        process.arguments = [backendScript, String(port)]
+
+        // Capture stderr so we can see Node's output
+        let stderrPipe = Pipe()
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = stderrPipe
+
+        // Read Node stderr in background
+        stderrPipe.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            if !data.isEmpty, let str = String(data: data, encoding: .utf8) {
+                glog("[node stderr] \(str.trimmingCharacters(in: .whitespacesAndNewlines))")
+            }
+        }
+
+        do {
+            try process.run()
+            nodeProcess = process
+            glog("Node process started (pid \(process.processIdentifier))")
+
+            // Monitor if it exits immediately
+            DispatchQueue.global().asyncAfter(deadline: .now() + 1.0) {
+                if !process.isRunning {
+                    glog("Node process exited early! status: \(process.terminationStatus)")
+                }
+            }
+        } catch {
+            glog("FAILED to start node: \(error)")
+        }
+    }
+
+    private func findNode() -> String {
+        // 1. Bundled Node 22 in app resources (preferred — known to work with SDK)
+        if let bundledNode = Bundle.main.path(forResource: "node", ofType: nil, inDirectory: "backend/node-bin") {
+            glog("Using bundled node: \(bundledNode)")
+            return bundledNode
+        }
+
+        // 2. Dev fallback: bundled node next to project
+        let projectBundled = "/Users/johannes.warn/Desktop/Gosta/backend/node-bin/node"
+        if FileManager.default.fileExists(atPath: projectBundled) {
+            glog("Using project bundled node: \(projectBundled)")
+            return projectBundled
+        }
+
+        glog("WARNING: Bundled node not found, falling back to system node")
+
+        // 3. System node as last resort
+        let paths = [
+            "/opt/homebrew/bin/node",
+            "/usr/local/bin/node",
+            "/usr/bin/node"
+        ]
+        for path in paths {
+            if FileManager.default.fileExists(atPath: path) {
+                glog("Using system node: \(path)")
+                return path
+            }
+        }
+
+        glog("ERROR: No node found anywhere!")
+        return "/usr/local/bin/node"
+    }
+
+    private func findBackendScript() -> String {
+        // 1. Check app bundle
+        if let bundled = Bundle.main.path(forResource: "server", ofType: "js", inDirectory: "backend") {
+            glog("Found backend in bundle: \(bundled)")
+            return bundled
+        }
+        glog("Not found in bundle. Bundle path: \(Bundle.main.bundlePath)")
+
+        // 2. Check relative to bundle (for dev builds where backend is next to .app)
+        let bundleParent = URL(fileURLWithPath: Bundle.main.bundlePath)
+            .deletingLastPathComponent()
+        let nearBundle = bundleParent
+            .appendingPathComponent("backend/server.js")
+            .path
+        glog("Checking near bundle: \(nearBundle)")
+        if FileManager.default.fileExists(atPath: nearBundle) {
+            return nearBundle
+        }
+
+        // 3. Hardcoded project path fallback for development
+        let projectPath = "/Users/johannes.warn/Desktop/Gosta/backend/server.js"
+        glog("Falling back to project path: \(projectPath)")
+        return projectPath
+    }
+
+    // MARK: - WebSocket
+
+    private func connectWebSocket() {
+        let url = URL(string: "ws://localhost:\(port)")!
+        glog("Connecting WebSocket to \(url)...")
+
+        let session = URLSession(configuration: .default)
+        webSocket = session.webSocketTask(with: url)
+        webSocket?.resume()
+
+        // Don't set connected until we actually receive or successfully send
+        // Try a ping to verify connection
+        webSocket?.sendPing { [weak self] error in
+            if let error {
+                glog("WebSocket ping failed: \(error)")
+                DispatchQueue.main.async { self?.isConnected = false }
+            } else {
+                glog("WebSocket connected successfully!")
+                DispatchQueue.main.async { self?.isConnected = true }
+            }
+        }
+
+        receiveMessage()
+    }
+
+    private func receiveMessage() {
+        webSocket?.receive { [weak self] result in
+            guard let self else { return }
+
+            switch result {
+            case .success(let msg):
+                if case .string(let text) = msg {
+                    glog("Received: \(text.prefix(200))")
+                    self.handleBackendMessage(text)
+                }
+                self.receiveMessage() // Keep listening
+
+            case .failure(let error):
+                glog("WebSocket receive error: \(error)")
+                DispatchQueue.main.async { self.isConnected = false }
+            }
+        }
+    }
+
+    private func handleBackendMessage(_ text: String) {
+        guard let data = text.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let type = json["type"] as? String else { return }
+
+        DispatchQueue.main.async {
+            switch type {
+            case "message":
+                if let message = json["message"] as? [String: Any] {
+                    self.processAgentMessage(message)
+                }
+
+            case "done":
+                self.isProcessing = false
+
+            case "error":
+                let errorText = json["error"] as? String ?? "Unknown error"
+                self.messages.append(ChatMessage(role: .assistant, content: "Error: \(errorText)"))
+                self.isProcessing = false
+
+            default:
+                break
+            }
+        }
+    }
+
+    private func processAgentMessage(_ message: [String: Any]) {
+        guard let type = message["type"] as? String else { return }
+
+        switch type {
+        case "assistant":
+            if let content = message["content"] as? [[String: Any]] {
+                for block in content {
+                    if let text = block["text"] as? String, !text.isEmpty {
+                        if let last = messages.last, last.role == .assistant {
+                            messages[messages.count - 1].content += text
+                        } else {
+                            messages.append(ChatMessage(role: .assistant, content: text))
+                        }
+                    }
+                    if let toolName = block["name"] as? String {
+                        messages.append(ChatMessage(
+                            role: .tool,
+                            content: "Using tool: \(toolName)",
+                            toolName: toolName
+                        ))
+                    }
+                }
+            }
+
+        case "result":
+            if let resultText = message["result"] as? String, !resultText.isEmpty {
+                if let last = messages.last, last.role == .assistant {
+                    messages[messages.count - 1].content += resultText
+                } else {
+                    messages.append(ChatMessage(role: .assistant, content: resultText))
+                }
+            }
+
+        default:
+            glog("Unhandled message type: \(type)")
+        }
+    }
+
+    deinit {
+        stop()
+    }
+}
