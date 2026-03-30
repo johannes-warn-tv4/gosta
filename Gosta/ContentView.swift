@@ -5,6 +5,7 @@ struct ContentView: View {
     @State private var input = ""
     @State var workingDir: String
     @State private var showingLog = false
+    var toolbarController: FloatingToolbarController?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -80,6 +81,13 @@ struct ContentView: View {
             .help("Change project folder")
 
             Spacer()
+
+            Button(action: { toolbarController?.toggle() }) {
+                Image(systemName: "hammer")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Toggle command toolbar")
 
             Button(action: { showingLog.toggle() }) {
                 Image(systemName: "ladybug")
