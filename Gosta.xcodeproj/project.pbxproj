@@ -12,6 +12,7 @@
 		A1000003 /* BackendService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000003; };
 		A1000004 /* ChatMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000004; };
 		A1000005 /* MessageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000005; };
+		A1000006 /* FolderPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000006; };
 		A1000010 /* backend in Resources */ = {isa = PBXBuildFile; fileRef = A2000010; };
 /* End PBXBuildFile section */
 
@@ -21,6 +22,7 @@
 		A2000003 /* BackendService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackendService.swift; sourceTree = "<group>"; };
 		A2000004 /* ChatMessage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatMessage.swift; sourceTree = "<group>"; };
 		A2000005 /* MessageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageView.swift; sourceTree = "<group>"; };
+		A2000006 /* FolderPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderPickerView.swift; sourceTree = "<group>"; };
 		A2000010 /* backend */ = {isa = PBXFileReference; lastKnownFileType = folder; path = backend; sourceTree = "<group>"; };
 		A3000001 /* Gosta.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Gosta.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
@@ -43,6 +45,7 @@
 				A2000003 /* BackendService.swift */,
 				A2000004 /* ChatMessage.swift */,
 				A2000005 /* MessageView.swift */,
+			A2000006 /* FolderPickerView.swift */,
 			);
 			path = Gosta;
 			sourceTree = "<group>";
@@ -123,6 +126,7 @@
 				A1000003 /* BackendService.swift in Sources */,
 				A1000004 /* ChatMessage.swift in Sources */,
 				A1000005 /* MessageView.swift in Sources */,
+			A1000006 /* FolderPickerView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

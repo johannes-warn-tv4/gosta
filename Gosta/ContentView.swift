@@ -3,7 +3,7 @@ import SwiftUI
 struct ContentView: View {
     @EnvironmentObject var backend: BackendService
     @State private var input = ""
-    @State private var workingDir = FileManager.default.homeDirectoryForCurrentUser.path
+    @State var workingDir: String
     @State private var showingLog = false
 
     var body: some View {
@@ -64,13 +64,20 @@ struct ContentView: View {
 
     private var toolbar: some View {
         HStack {
-            Image(systemName: "folder")
-                .foregroundStyle(.secondary)
-            Text(workingDir)
+            Button(action: changeFolder) {
+                HStack(spacing: 4) {
+                    Image(systemName: "folder")
+                    Text(URL(fileURLWithPath: workingDir).lastPathComponent)
+                        .fontWeight(.medium)
+                    Text(workingDir)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                }
                 .font(.system(.caption, design: .monospaced))
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.head)
+            }
+            .buttonStyle(.plain)
+            .help("Change project folder")
 
             Spacer()
 
@@ -165,5 +172,20 @@ struct ContentView: View {
         guard !trimmed.isEmpty else { return }
         backend.send(prompt: trimmed, workingDir: workingDir)
         input = ""
+    }
+
+    private func changeFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: workingDir)
+        panel.message = "Choose a project folder"
+        panel.prompt = "Open"
+
+        if panel.runModal() == .OK, let url = panel.url {
+            workingDir = url.path
+            FolderPickerView.saveRecent(url.path)
+        }
     }
 }
