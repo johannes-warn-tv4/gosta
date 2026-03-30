@@ -276,30 +276,91 @@ final class BackendService: ObservableObject {
         guard let type = message["type"] as? String else { return }
 
         switch type {
+        case "system":
+            let subtype = message["subtype"] as? String ?? ""
+            if subtype == "init" {
+                let sessionId = message["session_id"] as? String ?? "unknown"
+                messages.append(ChatMessage(role: .system, content: "Session started (\(sessionId.prefix(8))...)"))
+            }
+
         case "assistant":
-            if let content = message["content"] as? [[String: Any]] {
-                for block in content {
-                    if let text = block["text"] as? String, !text.isEmpty {
-                        if let last = messages.last, last.role == .assistant {
-                            messages[messages.count - 1].content += text
+            // message.message.content contains text and tool_use blocks
+            guard let innerMsg = message["message"] as? [String: Any],
+                  let content = innerMsg["content"] as? [[String: Any]] else { return }
+
+            for block in content {
+                let blockType = block["type"] as? String ?? ""
+
+                if blockType == "text", let text = block["text"] as? String, !text.isEmpty {
+                    // Append to last assistant message if consecutive text
+                    if let last = messages.last, last.role == .assistant, last.toolName == nil {
+                        messages[messages.count - 1].content += text
+                    } else {
+                        messages.append(ChatMessage(role: .assistant, content: text))
+                    }
+                }
+
+                if blockType == "tool_use" {
+                    let toolName = block["name"] as? String ?? "Unknown"
+                    var toolInput = ""
+
+                    // Extract a meaningful summary of the tool input
+                    if let input = block["input"] as? [String: Any] {
+                        if let cmd = input["command"] as? String {
+                            toolInput = cmd
+                        } else if let path = input["file_path"] as? String {
+                            toolInput = path
+                        } else if let pattern = input["pattern"] as? String {
+                            toolInput = pattern
+                        } else if let prompt = input["prompt"] as? String {
+                            toolInput = String(prompt.prefix(100))
                         } else {
-                            messages.append(ChatMessage(role: .assistant, content: text))
+                            // Generic: show first string value
+                            for (key, val) in input {
+                                if let s = val as? String {
+                                    toolInput = "\(key): \(s.prefix(80))"
+                                    break
+                                }
+                            }
                         }
                     }
-                    if let toolName = block["name"] as? String {
+
+                    messages.append(ChatMessage(
+                        role: .tool,
+                        content: toolInput.isEmpty ? toolName : toolInput,
+                        toolName: toolName
+                    ))
+                }
+            }
+
+        case "user":
+            // Tool results — message.message.content contains tool_result blocks
+            guard let innerMsg = message["message"] as? [String: Any],
+                  let content = innerMsg["content"] as? [[String: Any]] else { return }
+
+            for block in content {
+                if block["type"] as? String == "tool_result" {
+                    let resultContent = block["content"] as? String ?? ""
+                    // Truncate long outputs
+                    let truncated = resultContent.count > 500
+                        ? String(resultContent.prefix(500)) + "\n... (truncated)"
+                        : resultContent
+
+                    if !truncated.isEmpty {
                         messages.append(ChatMessage(
-                            role: .tool,
-                            content: "Using tool: \(toolName)",
-                            toolName: toolName
+                            role: .toolResult,
+                            content: truncated,
+                            isCollapsed: resultContent.count > 200
                         ))
                     }
                 }
             }
 
         case "result":
+            // Final result — don't duplicate if it matches the last assistant message
             if let resultText = message["result"] as? String, !resultText.isEmpty {
-                if let last = messages.last, last.role == .assistant {
-                    messages[messages.count - 1].content += resultText
+                if let last = messages.last, last.role == .assistant, last.content == resultText {
+                    // Already shown, skip
                 } else {
                     messages.append(ChatMessage(role: .assistant, content: resultText))
                 }
