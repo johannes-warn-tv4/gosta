@@ -3,33 +3,25 @@
 	archiveVersion = 1;
 	classes = {
 	};
-	objectVersion = 56;
+	objectVersion = 77;
 	objects = {
 
 /* Begin PBXBuildFile section */
-		A1000001 /* GostaApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000001; };
-		A1000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000002; };
-		A1000003 /* BackendService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000003; };
-		A1000004 /* ChatMessage.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000004; };
-		A1000005 /* MessageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000005; };
-		A1000006 /* FolderPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000006; };
-		A1000007 /* ToolbarConfig.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000007; };
-		A1000008 /* FloatingToolbar.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000008; };
 		A1000010 /* backend in Resources */ = {isa = PBXBuildFile; fileRef = A2000010; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		A2000001 /* GostaApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GostaApp.swift; sourceTree = "<group>"; };
-		A2000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
-		A2000003 /* BackendService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackendService.swift; sourceTree = "<group>"; };
-		A2000004 /* ChatMessage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatMessage.swift; sourceTree = "<group>"; };
-		A2000005 /* MessageView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageView.swift; sourceTree = "<group>"; };
-		A2000006 /* FolderPickerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderPickerView.swift; sourceTree = "<group>"; };
-		A2000007 /* ToolbarConfig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ToolbarConfig.swift; sourceTree = "<group>"; };
-		A2000008 /* FloatingToolbar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingToolbar.swift; sourceTree = "<group>"; };
 		A2000010 /* backend */ = {isa = PBXFileReference; lastKnownFileType = folder; path = backend; sourceTree = "<group>"; };
 		A3000001 /* Gosta.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Gosta.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		A4000002 /* Gosta */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Gosta;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXGroup section */
 		A4000001 = {
@@ -39,21 +31,6 @@
 				A2000010 /* backend */,
 				A4000003 /* Products */,
 			);
-			sourceTree = "<group>";
-		};
-		A4000002 /* Gosta */ = {
-			isa = PBXGroup;
-			children = (
-				A2000001 /* GostaApp.swift */,
-				A2000002 /* ContentView.swift */,
-				A2000003 /* BackendService.swift */,
-				A2000004 /* ChatMessage.swift */,
-				A2000005 /* MessageView.swift */,
-			A2000006 /* FolderPickerView.swift */,
-			A2000007 /* ToolbarConfig.swift */,
-			A2000008 /* FloatingToolbar.swift */,
-			);
-			path = Gosta;
 			sourceTree = "<group>";
 		};
 		A4000003 /* Products */ = {
@@ -78,6 +55,9 @@
 			);
 			dependencies = (
 			);
+			fileSystemSynchronizedGroups = (
+				A4000002 /* Gosta */,
+			);
 			name = Gosta;
 			productName = Gosta;
 			productReference = A3000001 /* Gosta.app */;
@@ -90,11 +70,11 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = 1;
-				LastSwiftUpdateCheck = 1500;
-				LastUpgradeCheck = 1500;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
 			};
 			buildConfigurationList = A7000001 /* Build configuration list for PBXProject "Gosta" */;
-			compatibilityVersion = "Xcode 14.0";
+			compatibilityVersion = "Xcode 16.0";
 			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
@@ -127,14 +107,6 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				A1000001 /* GostaApp.swift in Sources */,
-				A1000002 /* ContentView.swift in Sources */,
-				A1000003 /* BackendService.swift in Sources */,
-				A1000004 /* ChatMessage.swift in Sources */,
-				A1000005 /* MessageView.swift in Sources */,
-			A1000006 /* FolderPickerView.swift in Sources */,
-			A1000007 /* ToolbarConfig.swift in Sources */,
-			A1000008 /* FloatingToolbar.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
