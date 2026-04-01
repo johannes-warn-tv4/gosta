@@ -6,6 +6,7 @@ struct ContentView: View {
     @State var workingDir: String
     @State private var showingLog = false
     var toolbarController: FloatingToolbarController?
+    var gitWindowController: GitWindowController?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -81,6 +82,13 @@ struct ContentView: View {
             .help("Change project folder")
 
             Spacer()
+
+            Button(action: { gitWindowController?.toggle() }) {
+                Image(systemName: "arrow.triangle.branch")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Toggle git window")
 
             Button(action: { toolbarController?.toggle() }) {
                 Image(systemName: "hammer")
@@ -194,6 +202,7 @@ struct ContentView: View {
         if panel.runModal() == .OK, let url = panel.url {
             workingDir = url.path
             FolderPickerView.saveRecent(url.path)
+            gitWindowController?.updateWorkingDir(url.path)
         }
     }
 }
