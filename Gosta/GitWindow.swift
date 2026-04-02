@@ -97,6 +97,29 @@ struct ReviewComment: Identifiable {
     var text: String
 }
 
+// MARK: - PR Comment (from GitHub)
+
+struct PRComment: Identifiable, Decodable {
+    let id: Int
+    let path: String
+    let line: Int?
+    let originalLine: Int?
+    let side: String?
+    let body: String
+    let user: PRUser
+    let diffHunk: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, path, line, side, body, user
+        case originalLine = "original_line"
+        case diffHunk = "diff_hunk"
+    }
+}
+
+struct PRUser: Decodable {
+    let login: String
+}
+
 // MARK: - Git Status Model
 
 final class GitStatusModel: ObservableObject {
@@ -108,6 +131,8 @@ final class GitStatusModel: ObservableObject {
 
     @Published var scope: DiffScope = .working
     @Published var comments: [ReviewComment] = []
+    @Published var prComments: [PRComment] = []
+    @Published var prNumber: Int? = nil
 
     /// Parsed per-file diffs from fullDiff
     var fileDiffs: [(file: String, diff: String)] {
@@ -177,6 +202,86 @@ final class GitStatusModel: ObservableObject {
         }
     }
 
+    func fetchPRComments(workingDir: String) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            // Detect PR number from current branch
+            let prResult = self.runGitCommand("gh pr view --json number -q .number", in: workingDir)
+            guard let number = Int(prResult.output.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+                DispatchQueue.main.async {
+                    self.prNumber = nil
+                    self.prComments = []
+                }
+                return
+            }
+
+            // Fetch review comments
+            let commentsResult = self.runGitCommand(
+                "gh api repos/{owner}/{repo}/pulls/\(number)/comments --paginate",
+                in: workingDir
+            )
+
+            DispatchQueue.main.async {
+                self.prNumber = number
+                guard let data = commentsResult.output.data(using: .utf8) else {
+                    self.prComments = []
+                    return
+                }
+                do {
+                    self.prComments = try JSONDecoder().decode([PRComment].self, from: data)
+                } catch {
+                    self.prComments = []
+                }
+            }
+        }
+    }
+
+    /// Map a PR comment to a line index within a file's diff.
+    /// GitHub gives us `line` (line in the new file) or `original_line` (line in old file).
+    /// We walk the diff to find which diff-output line corresponds to that file line.
+    func prCommentLineIndex(for comment: PRComment, inDiff diff: String) -> Int? {
+        let lines = diff.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let targetLine = comment.line ?? comment.originalLine
+        guard let target = targetLine else { return nil }
+
+        var newLineNum = 0
+        var oldLineNum = 0
+
+        for (index, line) in lines.enumerated() {
+            if line.hasPrefix("@@") {
+                // Parse @@ -oldStart,oldCount +newStart,newCount @@
+                let parts = line.split(separator: " ")
+                if parts.count >= 3 {
+                    let newPart = String(parts[2]) // e.g. "+106,34"
+                    let numStr = newPart.dropFirst().split(separator: ",").first ?? ""
+                    newLineNum = (Int(numStr) ?? 1) - 1
+                    let oldPart = String(parts[1]) // e.g. "-106,18"
+                    let oldNumStr = oldPart.dropFirst().split(separator: ",").first ?? ""
+                    oldLineNum = (Int(oldNumStr) ?? 1) - 1
+                }
+            } else if line.hasPrefix("+") && !line.hasPrefix("+++") {
+                newLineNum += 1
+                if comment.line != nil && newLineNum == target {
+                    return index
+                }
+            } else if line.hasPrefix("-") && !line.hasPrefix("---") {
+                oldLineNum += 1
+                if comment.line == nil && oldLineNum == target {
+                    return index
+                }
+            } else if !line.hasPrefix("diff ") && !line.hasPrefix("index ") && !line.hasPrefix("---") && !line.hasPrefix("+++") {
+                newLineNum += 1
+                oldLineNum += 1
+                if comment.line != nil && newLineNum == target {
+                    return index
+                }
+                if comment.line == nil && oldLineNum == target {
+                    return index
+                }
+            }
+        }
+        return nil
+    }
+
     private func runGitCommand(_ command: String, in workingDir: String) -> (output: String, error: String?) {
         let process = Process()
         let outputPipe = Pipe()
@@ -233,9 +338,20 @@ struct GitWindowView: View {
         VStack(spacing: 0) {
             // Header
             HStack {
-                Label(gitStatus.branch.isEmpty ? "Review" : gitStatus.branch, systemImage: "arrow.triangle.branch")
-                    .font(.system(.body, design: .monospaced))
-                    .fontWeight(.semibold)
+                HStack(spacing: 8) {
+                    Label(gitStatus.branch.isEmpty ? "Review" : gitStatus.branch, systemImage: "arrow.triangle.branch")
+                        .font(.system(.body, design: .monospaced))
+                        .fontWeight(.semibold)
+                    if let pr = gitStatus.prNumber {
+                        Text("#\(pr)")
+                            .font(.system(.caption, design: .monospaced))
+                            .foregroundStyle(.purple)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.purple.opacity(0.1))
+                            .cornerRadius(4)
+                    }
+                }
 
                 Spacer()
 
@@ -250,7 +366,10 @@ struct GitWindowView: View {
                     gitStatus.refresh(workingDir: workingDir)
                 }
 
-                Button(action: { gitStatus.refresh(workingDir: workingDir) }) {
+                Button(action: {
+                    gitStatus.refresh(workingDir: workingDir)
+                    gitStatus.fetchPRComments(workingDir: workingDir)
+                }) {
                     Image(systemName: "arrow.clockwise")
                         .font(.caption)
                 }
@@ -407,6 +526,7 @@ struct GitWindowView: View {
         .frame(minWidth: 500, minHeight: 300)
         .onAppear {
             gitStatus.refresh(workingDir: workingDir)
+            gitStatus.fetchPRComments(workingDir: workingDir)
         }
     }
 }
@@ -433,6 +553,13 @@ struct DiffView: View {
         model.comments.filter { $0.file == fileName && $0.lineIndex == index }
     }
 
+    private func prCommentsForLine(_ index: Int) -> [PRComment] {
+        model.prComments.filter { comment in
+            comment.path == fileName &&
+            model.prCommentLineIndex(for: comment, inDiff: diff) == index
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
@@ -454,7 +581,12 @@ struct DiffView: View {
                         }
                     }
 
-                // Existing comments on this line
+                // PR comments from GitHub
+                ForEach(prCommentsForLine(index)) { prComment in
+                    PRCommentView(comment: prComment)
+                }
+
+                // Local review comments
                 ForEach(commentsForLine(index)) { comment in
                     InlineCommentView(text: comment.text, onRemove: {
                         model.comments.removeAll { $0.id == comment.id }
@@ -537,6 +669,36 @@ struct InlineCommentView: View {
         .padding(.vertical, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color.blue.opacity(0.08))
+        .cornerRadius(4)
+        .padding(.leading, 20)
+        .padding(.trailing, 8)
+        .padding(.vertical, 2)
+        .frame(maxWidth: 400, alignment: .leading)
+    }
+}
+
+struct PRCommentView: View {
+    let comment: PRComment
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 6) {
+            Image(systemName: "bubble.left.fill")
+                .font(.caption2)
+                .foregroundStyle(.purple)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(comment.user.login)
+                    .font(.system(.caption2, design: .default))
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.purple)
+                Text(comment.body)
+                    .font(.system(.caption, design: .default))
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.purple.opacity(0.08))
         .cornerRadius(4)
         .padding(.leading, 20)
         .padding(.trailing, 8)
