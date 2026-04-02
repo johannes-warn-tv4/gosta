@@ -115,6 +115,10 @@ final class BackendService: ObservableObject {
 
         process.arguments = [backendScript, String(port)]
 
+        // Pipe stdin so Node exits when we die (EOF = parent gone)
+        let stdinPipe = Pipe()
+        process.standardInput = stdinPipe
+
         // Capture stderr so we can see Node's output
         let stderrPipe = Pipe()
         process.standardOutput = FileHandle.nullDevice

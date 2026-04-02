@@ -25,6 +25,16 @@ const BUNDLED_NODE = join(__dirname, "node-bin", "node");
 
 const PORT = parseInt(process.argv[2] || "9876", 10);
 
+// Exit when parent process dies (stdin pipe closes)
+process.stdin.resume();
+process.stdin.on("end", () => {
+  console.error("[gösta] parent process exited, shutting down");
+  process.exit(0);
+});
+process.stdin.on("error", () => {
+  process.exit(0);
+});
+
 const wss = new WebSocketServer({ port: PORT });
 
 // Track active queries so we can abort them
