@@ -32,7 +32,29 @@ final class BackendService: ObservableObject {
 
     private var nodeProcess: Process?
     private var webSocket: URLSessionWebSocketTask?
-    private let port = 9876
+    private let port: Int = {
+        // Pick a random available port
+        let sock = socket(AF_INET, SOCK_STREAM, 0)
+        defer { close(sock) }
+        var addr = sockaddr_in()
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_addr.s_addr = INADDR_LOOPBACK.bigEndian
+        addr.sin_port = 0 // let OS pick
+        var addrCopy = addr
+        let bindResult = withUnsafePointer(to: &addrCopy) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bindResult == 0 else { return 9876 }
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        withUnsafeMutablePointer(to: &addrCopy) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                getsockname(sock, $0, &len)
+            }
+        }
+        return Int(addrCopy.sin_port.bigEndian)
+    }()
     private var currentQueryId: String?
 
     func start() {
