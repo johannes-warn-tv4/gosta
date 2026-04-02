@@ -75,7 +75,7 @@ final class GitWindowController: ObservableObject {
         )
         window.title = "Code Review"
         window.contentView = hostingView
-        window.isMovableByWindowBackground = true
+        window.isMovableByWindowBackground = false
 
         if let screen = NSScreen.main {
             let x = screen.visibleFrame.minX + 20
@@ -413,13 +413,16 @@ struct GitWindowView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                HStack(spacing: 0) {
+                HSplitView {
                     // File list
                     ScrollView {
                         VStack(alignment: .leading, spacing: 2) {
                             ForEach(parsedFiles, id: \.name) { file in
+                                let localCount = gitStatus.comments.filter { $0.file == file.name }.count
+                                let prCount = gitStatus.prComments.filter { $0.path == file.name }.count
                                 FileStatusRow(status: file.status, name: file.name,
-                                              isSelected: false)
+                                              localCommentCount: localCount,
+                                              prCommentCount: prCount)
                                     .contentShape(Rectangle())
                                     .onTapGesture {
                                         scrollTarget = file.name
@@ -428,9 +431,7 @@ struct GitWindowView: View {
                         }
                         .padding(8)
                     }
-                    .frame(width: 220)
-
-                    Divider()
+                    .frame(minWidth: 140, idealWidth: 220, maxWidth: 400)
 
                     // All diffs in one scroll view
                     ScrollViewReader { proxy in
@@ -753,7 +754,8 @@ struct CommentInputView: View {
 struct FileStatusRow: View {
     let status: String
     let name: String
-    let isSelected: Bool
+    var localCommentCount: Int = 0
+    var prCommentCount: Int = 0
 
     private var statusIcon: String {
         switch status {
@@ -781,16 +783,43 @@ struct FileStatusRow: View {
                 .foregroundStyle(statusColor)
                 .frame(width: 16)
 
-            Text(name)
-                .font(.system(.caption, design: .monospaced))
-                .lineLimit(1)
-                .truncationMode(.middle)
+            VStack(alignment: .leading, spacing: 1) {
+                Text((name as NSString).lastPathComponent)
+                    .font(.system(.caption, design: .monospaced))
+                    .lineLimit(1)
+                let dir = (name as NSString).deletingLastPathComponent
+                if !dir.isEmpty {
+                    Text(dir)
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                }
+            }
 
             Spacer()
+
+            if prCommentCount > 0 {
+                HStack(spacing: 2) {
+                    Image(systemName: "bubble.left.fill")
+                        .font(.system(size: 8))
+                    Text("\(prCommentCount)")
+                        .font(.system(.caption2, design: .default))
+                }
+                .foregroundStyle(.purple)
+            }
+            if localCommentCount > 0 {
+                HStack(spacing: 2) {
+                    Image(systemName: "bubble.left.fill")
+                        .font(.system(size: 8))
+                    Text("\(localCommentCount)")
+                        .font(.system(.caption2, design: .default))
+                }
+                .foregroundStyle(.blue)
+            }
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
-        .background(isSelected ? Color.accentColor.opacity(0.2) : Color.clear)
         .cornerRadius(4)
     }
 }
