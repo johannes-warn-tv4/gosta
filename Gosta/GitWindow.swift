@@ -1,6 +1,29 @@
 import SwiftUI
 import AppKit
 
+// MARK: - File Sort
+
+enum FileSort: String, CaseIterable, Identifiable {
+    case alphabetical = "A-Z"
+    case mostComments = "Comments"
+    case byStatus = "Status"
+    case byDirectory = "Directory"
+
+    var id: String { rawValue }
+}
+
+// MARK: - File Filter
+
+enum FileFilter: String, CaseIterable, Identifiable {
+    case all = "All"
+    case hasComments = "Has Comments"
+    case modified = "Modified"
+    case added = "Added"
+    case deleted = "Deleted"
+
+    var id: String { rawValue }
+}
+
 // MARK: - Diff Scope
 
 enum DiffScope: String, CaseIterable, Identifiable {
@@ -318,6 +341,9 @@ final class GitStatusModel: ObservableObject {
 struct GitWindowView: View {
     @StateObject private var gitStatus = GitStatusModel()
     @State private var scrollTarget: String? = nil
+    @State private var fileSort: FileSort = .alphabetical
+    @State private var fileFilter: FileFilter = .all
+    @State private var collapsedGroups: Set<String> = []
     let workingDir: String
     let onPrompt: (String) -> Void
 
@@ -326,12 +352,86 @@ struct GitWindowView: View {
             .split(separator: "\n", omittingEmptySubsequences: true)
             .compactMap { line -> (status: String, name: String)? in
                 let str = String(line)
-                // --name-status format: "M\tfile.swift" or "A\tfile.swift"
                 let parts = str.split(separator: "\t", maxSplits: 1)
                 guard parts.count == 2 else { return nil }
                 return (status: String(parts[0]).trimmingCharacters(in: .whitespacesAndNewlines),
                         name: String(parts[1]))
             }
+    }
+
+    private func commentCount(for fileName: String) -> Int {
+        gitStatus.comments.filter { $0.file == fileName }.count +
+        gitStatus.prComments.filter { $0.path == fileName }.count
+    }
+
+    private var filteredFiles: [(status: String, name: String)] {
+        switch fileFilter {
+        case .all:
+            return parsedFiles
+        case .hasComments:
+            return parsedFiles.filter { commentCount(for: $0.name) > 0 }
+        case .modified:
+            return parsedFiles.filter { $0.status == "M" }
+        case .added:
+            return parsedFiles.filter { $0.status == "A" }
+        case .deleted:
+            return parsedFiles.filter { $0.status == "D" }
+        }
+    }
+
+    private var sortedFiles: [(status: String, name: String)] {
+        let files = filteredFiles
+        switch fileSort {
+        case .alphabetical:
+            return files.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        case .mostComments:
+            return files.sorted { commentCount(for: $0.name) > commentCount(for: $1.name) }
+        case .byStatus:
+            let order: [String: Int] = ["A": 0, "M": 1, "R": 2, "D": 3]
+            return files.sorted { (order[$0.status] ?? 9) < (order[$1.status] ?? 9) }
+        case .byDirectory:
+            return files.sorted {
+                let dir0 = ($0.name as NSString).deletingLastPathComponent
+                let dir1 = ($1.name as NSString).deletingLastPathComponent
+                if dir0 == dir1 {
+                    return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+                }
+                return dir0.localizedStandardCompare(dir1) == .orderedAscending
+            }
+        }
+    }
+
+    private var sortedFileDiffs: [(file: String, diff: String)] {
+        let order = sortedFiles.map(\.name)
+        return gitStatus.fileDiffs.sorted { a, b in
+            let ia = order.firstIndex(of: a.file) ?? Int.max
+            let ib = order.firstIndex(of: b.file) ?? Int.max
+            return ia < ib
+        }
+    }
+
+    /// Groups for the sidebar — nil means flat list (no grouping)
+    private var groupedFiles: [(group: String, files: [(status: String, name: String)])]? {
+        let files = sortedFiles
+        switch fileSort {
+        case .byDirectory:
+            let grouped = Dictionary(grouping: files) {
+                ($0.name as NSString).deletingLastPathComponent
+            }
+            return grouped.keys.sorted().map { dir in
+                (group: dir.isEmpty ? "/" : dir, files: grouped[dir]!)
+            }
+        case .byStatus:
+            let labels: [String: String] = ["A": "Added", "M": "Modified", "R": "Renamed", "D": "Deleted"]
+            let order: [String] = ["A", "M", "R", "D"]
+            let grouped = Dictionary(grouping: files, by: \.status)
+            return order.compactMap { status in
+                guard let files = grouped[status], !files.isEmpty else { return nil }
+                return (group: labels[status] ?? status, files: files)
+            }
+        default:
+            return nil
+        }
     }
 
     var body: some View {
@@ -415,21 +515,72 @@ struct GitWindowView: View {
             } else {
                 HSplitView {
                     // File list
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 2) {
-                            ForEach(parsedFiles, id: \.name) { file in
-                                let localCount = gitStatus.comments.filter { $0.file == file.name }.count
-                                let prCount = gitStatus.prComments.filter { $0.path == file.name }.count
-                                FileStatusRow(status: file.status, name: file.name,
-                                              localCommentCount: localCount,
-                                              prCommentCount: prCount)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture {
-                                        scrollTarget = file.name
-                                    }
+                    VStack(spacing: 0) {
+                        HStack(spacing: 4) {
+                            Picker("Sort", selection: $fileSort) {
+                                ForEach(FileSort.allCases) { sort in
+                                    Text(sort.rawValue).tag(sort)
+                                }
                             }
+                            .pickerStyle(.menu)
+                            .font(.caption)
+
+                            Picker("Filter", selection: $fileFilter) {
+                                ForEach(FileFilter.allCases) { filter in
+                                    Text(filter.rawValue).tag(filter)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .font(.caption)
+
+                            Spacer()
                         }
-                        .padding(8)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 2) {
+                                if let groups = groupedFiles {
+                                    ForEach(groups, id: \.group) { group in
+                                        let isCollapsed = collapsedGroups.contains(group.group)
+
+                                        // Group header
+                                        HStack(spacing: 4) {
+                                            Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                                                .font(.system(size: 8))
+                                            Text(group.group)
+                                            Spacer()
+                                            Text("\(group.files.count)")
+                                                .foregroundStyle(.tertiary)
+                                        }
+                                        .font(.system(.caption2, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                        .padding(.vertical, 4)
+                                        .padding(.horizontal, 4)
+                                        .contentShape(Rectangle())
+                                        .onTapGesture {
+                                            if isCollapsed {
+                                                collapsedGroups.remove(group.group)
+                                            } else {
+                                                collapsedGroups.insert(group.group)
+                                            }
+                                        }
+                                        .padding(.top, group.group == groups.first?.group ? 0 : 8)
+
+                                        if !isCollapsed {
+                                            ForEach(group.files, id: \.name) { file in
+                                                fileRow(file)
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    ForEach(sortedFiles, id: \.name) { file in
+                                        fileRow(file)
+                                    }
+                                }
+                            }
+                            .padding(8)
+                        }
                     }
                     .frame(minWidth: 140, idealWidth: 220, maxWidth: 400)
 
@@ -437,7 +588,7 @@ struct GitWindowView: View {
                     ScrollViewReader { proxy in
                         ScrollView {
                             LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
-                                ForEach(gitStatus.fileDiffs, id: \.file) { fileDiff in
+                                ForEach(sortedFileDiffs, id: \.file) { fileDiff in
                                     Section {
                                         DiffView(
                                             diff: fileDiff.diff,
@@ -529,6 +680,19 @@ struct GitWindowView: View {
             gitStatus.refresh(workingDir: workingDir)
             gitStatus.fetchPRComments(workingDir: workingDir)
         }
+    }
+
+    @ViewBuilder
+    private func fileRow(_ file: (status: String, name: String)) -> some View {
+        let localCount = gitStatus.comments.filter { $0.file == file.name }.count
+        let prCount = gitStatus.prComments.filter { $0.path == file.name }.count
+        FileStatusRow(status: file.status, name: file.name,
+                      localCommentCount: localCount,
+                      prCommentCount: prCount)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                scrollTarget = file.name
+            }
     }
 }
 
