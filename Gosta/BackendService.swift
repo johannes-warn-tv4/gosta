@@ -277,11 +277,7 @@ final class BackendService: ObservableObject {
 
         switch type {
         case "system":
-            let subtype = message["subtype"] as? String ?? ""
-            if subtype == "init" {
-                let sessionId = message["session_id"] as? String ?? "unknown"
-                messages.append(ChatMessage(role: .system, content: "Session started (\(sessionId.prefix(8))...)"))
-            }
+            break
 
         case "assistant":
             // message.message.content contains text and tool_use blocks
