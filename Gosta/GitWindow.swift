@@ -106,18 +106,34 @@ final class GitStatusModel: ObservableObject {
     @Published var isLoading = false
     @Published var lastError: String?
 
-    @Published var selectedFile: String?
-    @Published var selectedDiff: String?
-    @Published var isDiffLoading = false
-
     @Published var scope: DiffScope = .working
     @Published var comments: [ReviewComment] = []
+
+    /// Parsed per-file diffs from fullDiff
+    var fileDiffs: [(file: String, diff: String)] {
+        guard !fullDiff.isEmpty else { return [] }
+        var results: [(file: String, diff: String)] = []
+        // Split on "diff --git" boundaries
+        let chunks = fullDiff.components(separatedBy: "\ndiff --git ")
+        for (i, chunk) in chunks.enumerated() {
+            let text = i == 0 ? chunk : "diff --git " + chunk
+            // Extract filename from "diff --git a/path b/path"
+            let firstLine = text.prefix(while: { $0 != "\n" })
+            let parts = firstLine.split(separator: " ")
+            if parts.count >= 4 {
+                let bPath = String(parts.last!)
+                let fileName = bPath.hasPrefix("b/") ? String(bPath.dropFirst(2)) : String(bPath)
+                results.append((file: fileName, diff: text))
+            } else if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                results.append((file: "unknown", diff: text))
+            }
+        }
+        return results
+    }
 
     func refresh(workingDir: String) {
         isLoading = true
         lastError = nil
-        selectedFile = nil
-        selectedDiff = nil
 
         DispatchQueue.global(qos: .userInitiated).async {
             let branchResult = self.runGitCommand("git branch --show-current", in: workingDir)
@@ -161,42 +177,6 @@ final class GitStatusModel: ObservableObject {
         }
     }
 
-    func loadDiff(for file: String, workingDir: String) {
-        selectedFile = file
-        isDiffLoading = true
-
-        DispatchQueue.global(qos: .userInitiated).async {
-            let result: (output: String, error: String?)
-
-            switch self.scope {
-            case .working:
-                let diff = self.runGitCommand("git diff -- \(self.shellEscape(file))", in: workingDir)
-                if diff.output.isEmpty {
-                    // Untracked or new — show file contents
-                    let contents = self.runGitCommand("cat \(self.shellEscape(file))", in: workingDir)
-                    result = (output: "(new file)\n\n" + contents.output, error: nil)
-                } else {
-                    result = diff
-                }
-            case .staged:
-                result = self.runGitCommand("git diff --cached -- \(self.shellEscape(file))", in: workingDir)
-            case .branch:
-                let base = self.runGitCommand("git merge-base main HEAD", in: workingDir)
-                let baseRef = base.output.trimmingCharacters(in: .whitespacesAndNewlines)
-                result = self.runGitCommand("git diff \(baseRef)...HEAD -- \(self.shellEscape(file))", in: workingDir)
-            }
-
-            DispatchQueue.main.async {
-                self.selectedDiff = result.output
-                self.isDiffLoading = false
-            }
-        }
-    }
-
-    private func shellEscape(_ str: String) -> String {
-        "'" + str.replacingOccurrences(of: "'", with: "'\\''") + "'"
-    }
-
     private func runGitCommand(_ command: String, in workingDir: String) -> (output: String, error: String?) {
         let process = Process()
         let outputPipe = Pipe()
@@ -232,6 +212,7 @@ final class GitStatusModel: ObservableObject {
 
 struct GitWindowView: View {
     @StateObject private var gitStatus = GitStatusModel()
+    @State private var scrollTarget: String? = nil
     let workingDir: String
     let onPrompt: (String) -> Void
 
@@ -319,10 +300,10 @@ struct GitWindowView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             ForEach(parsedFiles, id: \.name) { file in
                                 FileStatusRow(status: file.status, name: file.name,
-                                              isSelected: gitStatus.selectedFile == file.name)
+                                              isSelected: false)
                                     .contentShape(Rectangle())
                                     .onTapGesture {
-                                        gitStatus.loadDiff(for: file.name, workingDir: workingDir)
+                                        scrollTarget = file.name
                                     }
                             }
                         }
@@ -332,31 +313,45 @@ struct GitWindowView: View {
 
                     Divider()
 
-                    // Diff view
-                    Group {
-                        if gitStatus.isDiffLoading {
-                            VStack {
-                                Spacer()
-                                ProgressView()
-                                Spacer()
+                    // All diffs in one scroll view
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            LazyVStack(alignment: .leading, spacing: 0, pinnedViews: [.sectionHeaders]) {
+                                ForEach(gitStatus.fileDiffs, id: \.file) { fileDiff in
+                                    Section {
+                                        DiffView(
+                                            diff: fileDiff.diff,
+                                            fileName: fileDiff.file,
+                                            model: gitStatus
+                                        )
+
+                                        Divider()
+                                            .padding(.vertical, 4)
+                                    } header: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: "doc.text")
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                            Text(fileDiff.file)
+                                                .font(.system(.caption, design: .monospaced))
+                                                .fontWeight(.semibold)
+                                            Spacer()
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 6)
+                                        .background(Color(.controlBackgroundColor))
+                                        .id(fileDiff.file)
+                                    }
+                                }
                             }
-                        } else if let diff = gitStatus.selectedDiff,
-                                  let file = gitStatus.selectedFile {
-                            ScrollView([.horizontal, .vertical]) {
-                                DiffView(
-                                    diff: diff,
-                                    fileName: file,
-                                    model: gitStatus
-                                )
-                                .padding(8)
-                            }
-                        } else {
-                            VStack {
-                                Spacer()
-                                Text("Select a file to view changes")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                Spacer()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .onChange(of: scrollTarget) {
+                            if let target = scrollTarget {
+                                withAnimation {
+                                    proxy.scrollTo(target, anchor: .top)
+                                }
+                                scrollTarget = nil
                             }
                         }
                     }
@@ -546,6 +541,7 @@ struct InlineCommentView: View {
         .padding(.leading, 20)
         .padding(.trailing, 8)
         .padding(.vertical, 2)
+        .frame(maxWidth: 400, alignment: .leading)
     }
 }
 
@@ -587,6 +583,7 @@ struct CommentInputView: View {
         .padding(.leading, 20)
         .padding(.trailing, 8)
         .padding(.vertical, 3)
+        .frame(maxWidth: 400, alignment: .leading)
         .onAppear { isFocused = true }
     }
 }
