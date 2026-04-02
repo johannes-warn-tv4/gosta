@@ -131,11 +131,13 @@ struct PRComment: Identifiable, Decodable {
     let body: String
     let user: PRUser
     let diffHunk: String?
+    let htmlUrl: String?
 
     enum CodingKeys: String, CodingKey {
         case id, path, line, side, body, user
         case originalLine = "original_line"
         case diffHunk = "diff_hunk"
+        case htmlUrl = "html_url"
     }
 }
 
@@ -607,6 +609,16 @@ struct GitWindowView: View {
                                                 .font(.system(.caption, design: .monospaced))
                                                 .fontWeight(.semibold)
                                             Spacer()
+                                            Button(action: {
+                                                let fullPath = (workingDir as NSString).appendingPathComponent(fileDiff.file)
+                                                NSWorkspace.shared.open(URL(fileURLWithPath: fullPath))
+                                            }) {
+                                                Image(systemName: "arrow.up.forward.app")
+                                                    .font(.caption)
+                                                    .foregroundStyle(.secondary)
+                                            }
+                                            .buttonStyle(.plain)
+                                            .help("Open in editor")
                                         }
                                         .padding(.horizontal, 8)
                                         .padding(.vertical, 6)
@@ -859,6 +871,15 @@ struct PRCommentView: View {
                     .font(.system(.caption, design: .default))
             }
             Spacer()
+            if let urlStr = comment.htmlUrl, let url = URL(string: urlStr) {
+                Button(action: { NSWorkspace.shared.open(url) }) {
+                    Image(systemName: "arrow.up.right.square")
+                        .font(.caption2)
+                        .foregroundStyle(.purple)
+                }
+                .buttonStyle(.plain)
+                .help("Open in GitHub")
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
