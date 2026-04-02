@@ -1,6 +1,16 @@
 import SwiftUI
 import AppKit
 
+// MARK: - Diff Scope
+
+enum DiffScope: String, CaseIterable, Identifiable {
+    case working = "Working Changes"
+    case staged = "Staged"
+    case branch = "Branch vs main"
+
+    var id: String { rawValue }
+}
+
 /// Manages the git window.
 final class GitWindowController: ObservableObject {
     private var window: NSWindow?
@@ -63,7 +73,7 @@ final class GitWindowController: ObservableObject {
             backing: .buffered,
             defer: false
         )
-        window.title = "Git"
+        window.title = "Code Review"
         window.contentView = hostingView
         window.isMovableByWindowBackground = true
 
@@ -77,11 +87,22 @@ final class GitWindowController: ObservableObject {
     }
 }
 
+// MARK: - Review Comment
+
+struct ReviewComment: Identifiable {
+    let id = UUID()
+    let file: String
+    let lineIndex: Int       // index in the diff output
+    let contextLines: String // surrounding diff lines for context
+    var text: String
+}
+
 // MARK: - Git Status Model
 
 final class GitStatusModel: ObservableObject {
     @Published var branch = ""
     @Published var status = ""
+    @Published var fullDiff = ""
     @Published var isLoading = false
     @Published var lastError: String?
 
@@ -89,21 +110,50 @@ final class GitStatusModel: ObservableObject {
     @Published var selectedDiff: String?
     @Published var isDiffLoading = false
 
+    @Published var scope: DiffScope = .working
+    @Published var comments: [ReviewComment] = []
+
     func refresh(workingDir: String) {
         isLoading = true
         lastError = nil
+        selectedFile = nil
+        selectedDiff = nil
 
         DispatchQueue.global(qos: .userInitiated).async {
-            let statusResult = self.runGitCommand("git status --porcelain", in: workingDir)
             let branchResult = self.runGitCommand("git branch --show-current", in: workingDir)
+
+            let statusResult: (output: String, error: String?)
+            let diffResult: (output: String, error: String?)
+
+            switch self.scope {
+            case .working:
+                statusResult = self.runGitCommand("git diff --name-status", in: workingDir)
+                diffResult = self.runGitCommand("git diff", in: workingDir)
+            case .staged:
+                statusResult = self.runGitCommand("git diff --cached --name-status", in: workingDir)
+                diffResult = self.runGitCommand("git diff --cached", in: workingDir)
+            case .branch:
+                // Find the merge base with main
+                let base = self.runGitCommand("git merge-base main HEAD", in: workingDir)
+                let baseRef = base.output.trimmingCharacters(in: .whitespacesAndNewlines)
+                if baseRef.isEmpty {
+                    statusResult = (output: "", error: base.error ?? "Could not find merge base with main")
+                    diffResult = (output: "", error: nil)
+                } else {
+                    statusResult = self.runGitCommand("git diff --name-status \(baseRef)...HEAD", in: workingDir)
+                    diffResult = self.runGitCommand("git diff \(baseRef)...HEAD", in: workingDir)
+                }
+            }
 
             DispatchQueue.main.async {
                 if let error = statusResult.error {
                     self.lastError = error
                     self.status = ""
+                    self.fullDiff = ""
                     self.branch = ""
                 } else {
                     self.status = statusResult.output
+                    self.fullDiff = diffResult.output
                     self.branch = branchResult.output.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
                 self.isLoading = false
@@ -116,18 +166,24 @@ final class GitStatusModel: ObservableObject {
         isDiffLoading = true
 
         DispatchQueue.global(qos: .userInitiated).async {
-            // Try tracked diff first, fall back to showing new file contents
-            var result = self.runGitCommand("git diff -- \(file)", in: workingDir)
-            if result.output.isEmpty {
-                // Might be staged or untracked
-                let staged = self.runGitCommand("git diff --cached -- \(file)", in: workingDir)
-                if !staged.output.isEmpty {
-                    result = staged
-                } else {
-                    // Untracked file — show contents
-                    let contents = self.runGitCommand("cat \(file)", in: workingDir)
+            let result: (output: String, error: String?)
+
+            switch self.scope {
+            case .working:
+                let diff = self.runGitCommand("git diff -- \(self.shellEscape(file))", in: workingDir)
+                if diff.output.isEmpty {
+                    // Untracked or new — show file contents
+                    let contents = self.runGitCommand("cat \(self.shellEscape(file))", in: workingDir)
                     result = (output: "(new file)\n\n" + contents.output, error: nil)
+                } else {
+                    result = diff
                 }
+            case .staged:
+                result = self.runGitCommand("git diff --cached -- \(self.shellEscape(file))", in: workingDir)
+            case .branch:
+                let base = self.runGitCommand("git merge-base main HEAD", in: workingDir)
+                let baseRef = base.output.trimmingCharacters(in: .whitespacesAndNewlines)
+                result = self.runGitCommand("git diff \(baseRef)...HEAD -- \(self.shellEscape(file))", in: workingDir)
             }
 
             DispatchQueue.main.async {
@@ -135,6 +191,10 @@ final class GitStatusModel: ObservableObject {
                 self.isDiffLoading = false
             }
         }
+    }
+
+    private func shellEscape(_ str: String) -> String {
+        "'" + str.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
     private func runGitCommand(_ command: String, in workingDir: String) -> (output: String, error: String?) {
@@ -175,15 +235,39 @@ struct GitWindowView: View {
     let workingDir: String
     let onPrompt: (String) -> Void
 
+    private var parsedFiles: [(status: String, name: String)] {
+        gitStatus.status
+            .split(separator: "\n", omittingEmptySubsequences: true)
+            .compactMap { line -> (status: String, name: String)? in
+                let str = String(line)
+                // --name-status format: "M\tfile.swift" or "A\tfile.swift"
+                let parts = str.split(separator: "\t", maxSplits: 1)
+                guard parts.count == 2 else { return nil }
+                return (status: String(parts[0]).trimmingCharacters(in: .whitespacesAndNewlines),
+                        name: String(parts[1]))
+            }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // Header
             HStack {
-                Label(gitStatus.branch.isEmpty ? "Git" : gitStatus.branch, systemImage: "arrow.triangle.branch")
+                Label(gitStatus.branch.isEmpty ? "Review" : gitStatus.branch, systemImage: "arrow.triangle.branch")
                     .font(.system(.body, design: .monospaced))
                     .fontWeight(.semibold)
 
                 Spacer()
+
+                Picker("", selection: $gitStatus.scope) {
+                    ForEach(DiffScope.allCases) { scope in
+                        Text(scope.rawValue).tag(scope)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 300)
+                .onChange(of: gitStatus.scope) {
+                    gitStatus.refresh(workingDir: workingDir)
+                }
 
                 Button(action: { gitStatus.refresh(workingDir: workingDir) }) {
                     Image(systemName: "arrow.clockwise")
@@ -218,12 +302,12 @@ struct GitWindowView: View {
                         .padding(.horizontal)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if gitStatus.status.isEmpty {
+            } else if parsedFiles.isEmpty {
                 VStack(spacing: 8) {
                     Image(systemName: "checkmark.circle")
                         .font(.title)
                         .foregroundStyle(.green)
-                    Text("Working tree clean")
+                    Text("No changes")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -233,28 +317,18 @@ struct GitWindowView: View {
                     // File list
                     ScrollView {
                         VStack(alignment: .leading, spacing: 2) {
-                            ForEach(gitStatus.status.split(separator: "\n"), id: \.self) { line in
-                                let lineStr = String(line)
-                                let fileName = lineStr.count > 3 ? String(lineStr.dropFirst(3)) : lineStr
-                                GitStatusLineView(line: lineStr)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 4)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            ForEach(parsedFiles, id: \.name) { file in
+                                FileStatusRow(status: file.status, name: file.name,
+                                              isSelected: gitStatus.selectedFile == file.name)
                                     .contentShape(Rectangle())
-                                    .background(
-                                        gitStatus.selectedFile == fileName
-                                            ? Color.accentColor.opacity(0.2)
-                                            : Color.clear
-                                    )
-                                    .cornerRadius(4)
                                     .onTapGesture {
-                                        gitStatus.loadDiff(for: fileName, workingDir: workingDir)
+                                        gitStatus.loadDiff(for: file.name, workingDir: workingDir)
                                     }
                             }
                         }
-                        .padding(12)
+                        .padding(8)
                     }
-                    .frame(width: 200)
+                    .frame(width: 220)
 
                     Divider()
 
@@ -266,10 +340,15 @@ struct GitWindowView: View {
                                 ProgressView()
                                 Spacer()
                             }
-                        } else if let diff = gitStatus.selectedDiff {
+                        } else if let diff = gitStatus.selectedDiff,
+                                  let file = gitStatus.selectedFile {
                             ScrollView([.horizontal, .vertical]) {
-                                DiffView(diff: diff)
-                                    .padding(8)
+                                DiffView(
+                                    diff: diff,
+                                    fileName: file,
+                                    model: gitStatus
+                                )
+                                .padding(8)
                             }
                         } else {
                             VStack {
@@ -287,25 +366,45 @@ struct GitWindowView: View {
 
             Divider()
 
-            // Actions
-            HStack(spacing: 8) {
-                gitActionButton("Stage All", icon: "plus.circle") {
-                    onPrompt("git add -A")
-                }
+            // Bottom bar
+            HStack(spacing: 12) {
+                let commentCount = gitStatus.comments.count
 
-                gitActionButton("Commit", icon: "checkmark.circle") {
-                    onPrompt("Create a git commit with the staged changes")
+                Button(action: {
+                    let grouped = Dictionary(grouping: gitStatus.comments, by: \.file)
+                    var prompt = "I've reviewed the code changes and have the following comments. " +
+                        "Please address each one:\n\n"
+                    for (file, fileComments) in grouped {
+                        prompt += "## \(file)\n\n"
+                        for comment in fileComments {
+                            prompt += "Context:\n```\n\(comment.contextLines)\n```\n"
+                            prompt += "Comment: \(comment.text)\n\n"
+                        }
+                    }
+                    onPrompt(prompt)
+                    gitStatus.comments.removeAll()
+                }) {
+                    Label("Submit \(commentCount) Comment\(commentCount == 1 ? "" : "s")",
+                          systemImage: "paperplane")
                 }
+                .disabled(commentCount == 0)
 
-                gitActionButton("Push", icon: "arrow.up.circle") {
-                    onPrompt("git push")
+                if commentCount > 0 {
+                    Button(action: {
+                        gitStatus.comments.removeAll()
+                    }) {
+                        Label("Clear", systemImage: "xmark.circle")
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
                 }
 
                 Spacer()
 
-                gitActionButton("Pull", icon: "arrow.down.circle") {
-                    onPrompt("git pull")
-                }
+                let fileCount = parsedFiles.count
+                Text("\(fileCount) file\(fileCount == 1 ? "" : "s") changed")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             .padding(10)
             .background(Color(.controlBackgroundColor))
@@ -315,38 +414,78 @@ struct GitWindowView: View {
             gitStatus.refresh(workingDir: workingDir)
         }
     }
-
-    private func gitActionButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.title3)
-                Text(title)
-                    .font(.caption2)
-            }
-            .frame(width: 50)
-        }
-        .buttonStyle(.plain)
-    }
 }
 
 struct DiffView: View {
     let diff: String
+    let fileName: String
+    @ObservedObject var model: GitStatusModel
+
+    @State private var commentingAtLine: Int? = nil
+    @State private var commentText = ""
+
+    private var lines: [String] {
+        diff.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+    }
+
+    private func contextLines(around index: Int) -> String {
+        let start = max(0, index - 3)
+        let end = min(lines.count - 1, index + 3)
+        return lines[start...end].joined(separator: "\n")
+    }
+
+    private func commentsForLine(_ index: Int) -> [ReviewComment] {
+        model.comments.filter { $0.file == fileName && $0.lineIndex == index }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(diff.split(separator: "\n", omittingEmptySubsequences: false).enumerated()), id: \.offset) { _, line in
-                let lineStr = String(line)
-                Text(lineStr)
+            ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                // The diff line
+                Text(line)
                     .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(colorForLine(lineStr))
+                    .foregroundStyle(colorForLine(line))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1)
-                    .background(backgroundForLine(lineStr))
+                    .background(backgroundForLine(line))
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if commentingAtLine == index {
+                            commentingAtLine = nil
+                        } else {
+                            commentingAtLine = index
+                            commentText = ""
+                        }
+                    }
+
+                // Existing comments on this line
+                ForEach(commentsForLine(index)) { comment in
+                    InlineCommentView(text: comment.text, onRemove: {
+                        model.comments.removeAll { $0.id == comment.id }
+                    })
+                }
+
+                // Comment input field
+                if commentingAtLine == index {
+                    CommentInputView(text: $commentText, onSubmit: {
+                        guard !commentText.isEmpty else { return }
+                        let comment = ReviewComment(
+                            file: fileName,
+                            lineIndex: index,
+                            contextLines: contextLines(around: index),
+                            text: commentText
+                        )
+                        model.comments.append(comment)
+                        commentText = ""
+                        commentingAtLine = nil
+                    }, onCancel: {
+                        commentText = ""
+                        commentingAtLine = nil
+                    })
+                }
             }
         }
-        .textSelection(.enabled)
     }
 
     private func colorForLine(_ line: String) -> Color {
@@ -378,56 +517,121 @@ struct DiffView: View {
     }
 }
 
-struct GitStatusLineView: View {
-    let line: String
+// MARK: - Inline Comment Views
 
-    var statusIcon: String {
-        guard line.count > 1 else { return "questionmark" }
-        let status = line.prefix(2)
+struct InlineCommentView: View {
+    let text: String
+    let onRemove: () -> Void
 
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "bubble.left.fill")
+                .font(.caption2)
+                .foregroundStyle(.blue)
+            Text(text)
+                .font(.system(.caption, design: .default))
+            Spacer()
+            Button(action: onRemove) {
+                Image(systemName: "xmark")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.blue.opacity(0.08))
+        .cornerRadius(4)
+        .padding(.leading, 20)
+        .padding(.trailing, 8)
+        .padding(.vertical, 2)
+    }
+}
+
+struct CommentInputView: View {
+    @Binding var text: String
+    let onSubmit: () -> Void
+    let onCancel: () -> Void
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            TextField("Leave a comment...", text: $text, axis: .vertical)
+                .font(.system(.caption, design: .default))
+                .textFieldStyle(.plain)
+                .focused($isFocused)
+                .onSubmit(onSubmit)
+
+            Button(action: onSubmit) {
+                Image(systemName: "arrow.up.circle.fill")
+                    .foregroundStyle(.blue)
+            }
+            .buttonStyle(.plain)
+            .disabled(text.isEmpty)
+
+            Button(action: onCancel) {
+                Image(systemName: "xmark.circle")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.blue.opacity(0.05))
+        .cornerRadius(6)
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .stroke(Color.blue.opacity(0.3), lineWidth: 1)
+        )
+        .padding(.leading, 20)
+        .padding(.trailing, 8)
+        .padding(.vertical, 3)
+        .onAppear { isFocused = true }
+    }
+}
+
+struct FileStatusRow: View {
+    let status: String
+    let name: String
+    let isSelected: Bool
+
+    private var statusIcon: String {
         switch status {
-        case "??": return "plus.circle"
-        case " M", "M ": return "pencil.circle"
-        case "MM": return "pencil.circle.fill"
-        case " D", "D ": return "minus.circle"
-        case " A", "A ": return "plus.circle.fill"
-        case "R ": return "arrow.right.circle"
+        case "M": return "pencil.circle"
+        case "A": return "plus.circle.fill"
+        case "D": return "minus.circle"
+        case "R": return "arrow.right.circle"
         default: return "circle"
         }
     }
 
-    var statusColor: Color {
-        guard line.count > 1 else { return .secondary }
-        let status = line.prefix(2)
-
+    private var statusColor: Color {
         switch status {
-        case "??": return .gray
-        case " M", "M ", "MM": return .orange
-        case " D", "D ": return .red
-        case " A", "A ": return .green
-        case "R ": return .blue
+        case "M": return .orange
+        case "A": return .green
+        case "D": return .red
+        case "R": return .blue
         default: return .secondary
         }
-    }
-
-    var fileName: String {
-        guard line.count > 3 else { return line }
-        return String(line.dropFirst(3))
     }
 
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: statusIcon)
                 .foregroundStyle(statusColor)
-                .frame(width: 20)
+                .frame(width: 16)
 
-            Text(fileName)
+            Text(name)
                 .font(.system(.caption, design: .monospaced))
                 .lineLimit(1)
                 .truncationMode(.middle)
 
             Spacer()
         }
-        .padding(.vertical, 2)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 4)
+        .background(isSelected ? Color.accentColor.opacity(0.2) : Color.clear)
+        .cornerRadius(4)
     }
 }
