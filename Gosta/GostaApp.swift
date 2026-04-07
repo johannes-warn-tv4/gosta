@@ -7,6 +7,7 @@ struct GostaApp: App {
     @State private var toolbarConfigManager: ToolbarConfigManager?
     @State private var toolbarController: FloatingToolbarController?
     @State private var gitWindowController: GitWindowController?
+    @State private var figmaWindowController: FigmaWindowController?
 
     var body: some Scene {
         WindowGroup {
@@ -15,13 +16,15 @@ struct GostaApp: App {
                     ContentView(
                         workingDir: dir,
                         toolbarController: toolbarController,
-                        gitWindowController: gitWindowController
+                        gitWindowController: gitWindowController,
+                        figmaWindowController: figmaWindowController
                     )
                     .environmentObject(backend)
                     .onAppear {
                         backend.start()
                         setupToolbar(for: dir)
                         setupGitWindow(for: dir)
+                        setupFigmaWindow(for: dir)
                     }
                 } else {
                     FolderPickerView(onSelect: { dir in
@@ -50,6 +53,14 @@ struct GostaApp: App {
     private func setupGitWindow(for dir: String) {
         gitWindowController = GitWindowController(
             workingDir: dir,
+            onPrompt: { prompt in
+                backend.send(prompt: prompt, workingDir: dir)
+            }
+        )
+    }
+
+    private func setupFigmaWindow(for dir: String) {
+        figmaWindowController = FigmaWindowController(
             onPrompt: { prompt in
                 backend.send(prompt: prompt, workingDir: dir)
             }

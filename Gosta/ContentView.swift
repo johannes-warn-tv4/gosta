@@ -7,6 +7,7 @@ struct ContentView: View {
     @State private var showingLog = false
     var toolbarController: FloatingToolbarController?
     var gitWindowController: GitWindowController?
+    var figmaWindowController: FigmaWindowController?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -89,6 +90,13 @@ struct ContentView: View {
             }
             .buttonStyle(.plain)
             .help("Toggle git window")
+
+            Button(action: { figmaWindowController?.toggle() }) {
+                Image(systemName: "paintbrush.pointed")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Toggle Figma window")
 
             Button(action: { toolbarController?.toggle() }) {
                 Image(systemName: "hammer")
