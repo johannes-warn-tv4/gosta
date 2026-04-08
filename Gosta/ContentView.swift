@@ -7,6 +7,7 @@ struct ContentView: View {
     @State private var showingLog = false
     var toolbarController: FloatingToolbarController?
     var gitWindowController: GitWindowController?
+    var browserWindowController: BrowserWindowController?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -82,6 +83,13 @@ struct ContentView: View {
             .help("Change project folder")
 
             Spacer()
+
+            Button(action: { browserWindowController?.toggle() }) {
+                Image(systemName: "globe")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Toggle browser")
 
             Button(action: { gitWindowController?.toggle() }) {
                 Image(systemName: "arrow.triangle.branch")
@@ -186,8 +194,18 @@ struct ContentView: View {
     private func sendMessage() {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        backend.send(prompt: trimmed, workingDir: workingDir)
         input = ""
+
+        var browserContext: [String: Any]?
+        if let browser = browserWindowController, browser.isVisible {
+            browserContext = [
+                "open": true,
+                "url": browser.browserState.currentURL?.absoluteString ?? "",
+                "title": browser.browserState.pageTitle
+            ]
+        }
+
+        backend.send(prompt: trimmed, workingDir: workingDir, browserContext: browserContext)
     }
 
     private func changeFolder() {
@@ -203,6 +221,7 @@ struct ContentView: View {
             workingDir = url.path
             FolderPickerView.saveRecent(url.path)
             gitWindowController?.updateWorkingDir(url.path)
+            browserWindowController?.updateWorkingDir(url.path)
         }
     }
 }

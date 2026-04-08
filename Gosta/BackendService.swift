@@ -30,6 +30,10 @@ final class BackendService: ObservableObject {
     @Published var isProcessing = false
     @Published var statusLog: [String] = []
 
+    /// Callback for browser eval requests from the MCP tool.
+    /// Set by ContentView to bridge to BrowserWindowController.
+    var onBrowserEval: ((_ evalId: String, _ code: String) -> Void)?
+
     private var nodeProcess: Process?
     private var webSocket: URLSessionWebSocketTask?
     private let port: Int = {
@@ -82,7 +86,7 @@ final class BackendService: ObservableObject {
 
     // MARK: - Send a prompt
 
-    func send(prompt: String, workingDir: String) {
+    func send(prompt: String, workingDir: String, browserContext: [String: Any]? = nil) {
         let id = UUID().uuidString
         currentQueryId = id
 
@@ -90,12 +94,15 @@ final class BackendService: ObservableObject {
         DispatchQueue.main.async { self.messages.append(userMsg) }
         DispatchQueue.main.async { self.isProcessing = true }
 
-        let payload: [String: Any] = [
+        var payload: [String: Any] = [
             "type": "query",
             "id": id,
             "prompt": prompt,
             "workingDir": workingDir
         ]
+        if let browserContext {
+            payload["browserContext"] = browserContext
+        }
 
         guard let data = try? JSONSerialization.data(withJSONObject: payload),
               let json = String(data: data, encoding: .utf8) else { return }
@@ -107,6 +114,21 @@ final class BackendService: ObservableObject {
                 glog("WebSocket send error: \(error)")
             }
         }
+    }
+
+    func sendBrowserEvalResult(evalId: String, result: String?, error: String?) {
+        var payload: [String: Any] = [
+            "type": "browser_eval_result",
+            "evalId": evalId
+        ]
+        if let error {
+            payload["error"] = error
+        } else {
+            payload["result"] = result ?? "undefined"
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let json = String(data: data, encoding: .utf8) else { return }
+        webSocket?.send(.string(json)) { _ in }
     }
 
     func abort() {
@@ -276,6 +298,20 @@ final class BackendService: ObservableObject {
         guard let data = text.data(using: .utf8),
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = json["type"] as? String else { return }
+
+        // browser_eval requests are handled outside the main queue to avoid blocking
+        if type == "browser_eval" {
+            let evalId = json["evalId"] as? String ?? ""
+            let code = json["code"] as? String ?? ""
+            DispatchQueue.main.async {
+                if let handler = self.onBrowserEval {
+                    handler(evalId, code)
+                } else {
+                    self.sendBrowserEvalResult(evalId: evalId, result: nil, error: "Browser is not available")
+                }
+            }
+            return
+        }
 
         DispatchQueue.main.async {
             switch type {

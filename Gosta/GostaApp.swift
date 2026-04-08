@@ -7,6 +7,7 @@ struct GostaApp: App {
     @State private var toolbarConfigManager: ToolbarConfigManager?
     @State private var toolbarController: FloatingToolbarController?
     @State private var gitWindowController: GitWindowController?
+    @State private var browserWindowController: BrowserWindowController?
 
     var body: some Scene {
         WindowGroup {
@@ -15,13 +16,16 @@ struct GostaApp: App {
                     ContentView(
                         workingDir: dir,
                         toolbarController: toolbarController,
-                        gitWindowController: gitWindowController
+                        gitWindowController: gitWindowController,
+                        browserWindowController: browserWindowController
                     )
                     .environmentObject(backend)
                     .onAppear {
                         backend.start()
                         setupToolbar(for: dir)
                         setupGitWindow(for: dir)
+                        setupBrowser(for: dir)
+                        setupBrowserEval()
                     }
                 } else {
                     FolderPickerView(onSelect: { dir in
@@ -54,5 +58,29 @@ struct GostaApp: App {
                 backend.send(prompt: prompt, workingDir: dir)
             }
         )
+    }
+
+    private func setupBrowser(for dir: String) {
+        browserWindowController = BrowserWindowController(
+            workingDir: dir,
+            onPrompt: { prompt in
+                backend.send(prompt: prompt, workingDir: dir)
+            }
+        )
+    }
+
+    private func setupBrowserEval() {
+        guard let browser = browserWindowController else { return }
+        backend.onBrowserEval = { evalId, code in
+            guard browser.isVisible else {
+                self.backend.sendBrowserEvalResult(evalId: evalId, result: nil, error: "Browser window is not open")
+                return
+            }
+            browser.browserState.evaluateJS(code) { result, error in
+                DispatchQueue.main.async {
+                    self.backend.sendBrowserEvalResult(evalId: evalId, result: result, error: error)
+                }
+            }
+        }
     }
 }
