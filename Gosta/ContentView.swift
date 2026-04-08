@@ -5,8 +5,6 @@ struct ContentView: View {
     @State private var input = ""
     @State var workingDir: String
     @State private var showingLog = false
-    var toolbarController: FloatingToolbarController?
-    var gitWindowController: GitWindowController?
     var browserWindowController: BrowserWindowController?
 
     var body: some View {
@@ -67,23 +65,6 @@ struct ContentView: View {
 
     private var toolbar: some View {
         HStack {
-            Button(action: changeFolder) {
-                HStack(spacing: 4) {
-                    Image(systemName: "folder")
-                    Text(URL(fileURLWithPath: workingDir).lastPathComponent)
-                        .fontWeight(.medium)
-                    Text(workingDir)
-                        .lineLimit(1)
-                        .truncationMode(.head)
-                }
-                .font(.system(.caption, design: .monospaced))
-                .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .help("Change project folder")
-
-            Spacer()
-
             Button(action: { browserWindowController?.toggle() }) {
                 Image(systemName: "globe")
                     .foregroundStyle(.secondary)
@@ -91,19 +72,7 @@ struct ContentView: View {
             .buttonStyle(.plain)
             .help("Toggle browser")
 
-            Button(action: { gitWindowController?.toggle() }) {
-                Image(systemName: "arrow.triangle.branch")
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .help("Toggle git window")
-
-            Button(action: { toolbarController?.toggle() }) {
-                Image(systemName: "hammer")
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .help("Toggle command toolbar")
+            Spacer()
 
             Button(action: { showingLog.toggle() }) {
                 Image(systemName: "ladybug")
@@ -115,9 +84,6 @@ struct ContentView: View {
             Circle()
                 .fill(backend.isConnected ? .green : .red)
                 .frame(width: 8, height: 8)
-            Text(backend.isConnected ? "Connected" : "Disconnected")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
@@ -208,20 +174,4 @@ struct ContentView: View {
         backend.send(prompt: trimmed, workingDir: workingDir, browserContext: browserContext)
     }
 
-    private func changeFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = URL(fileURLWithPath: workingDir)
-        panel.message = "Choose a project folder"
-        panel.prompt = "Open"
-
-        if panel.runModal() == .OK, let url = panel.url {
-            workingDir = url.path
-            FolderPickerView.saveRecent(url.path)
-            gitWindowController?.updateWorkingDir(url.path)
-            browserWindowController?.updateWorkingDir(url.path)
-        }
-    }
 }

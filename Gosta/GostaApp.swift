@@ -1,70 +1,39 @@
 import SwiftUI
 
+private let workingDir = "/tmp/gosta"
+
 @main
 struct GostaApp: App {
     @StateObject private var backend = BackendService()
-    @State private var workingDir: String?
-    @State private var toolbarConfigManager: ToolbarConfigManager?
-    @State private var toolbarController: FloatingToolbarController?
-    @State private var gitWindowController: GitWindowController?
     @State private var browserWindowController: BrowserWindowController?
 
     var body: some Scene {
         WindowGroup {
-            Group {
-                if let dir = workingDir {
-                    ContentView(
-                        workingDir: dir,
-                        toolbarController: toolbarController,
-                        gitWindowController: gitWindowController,
-                        browserWindowController: browserWindowController
-                    )
-                    .environmentObject(backend)
-                    .onAppear {
-                        backend.start()
-                        setupToolbar(for: dir)
-                        setupGitWindow(for: dir)
-                        setupBrowser(for: dir)
-                        setupBrowserEval()
-                    }
-                } else {
-                    FolderPickerView(onSelect: { dir in
-                        workingDir = dir
-                    })
-                }
+            ContentView(
+                workingDir: workingDir,
+                browserWindowController: browserWindowController
+            )
+            .environmentObject(backend)
+            .onAppear {
+                // Ensure working directory exists
+                try? FileManager.default.createDirectory(atPath: workingDir, withIntermediateDirectories: true)
+                backend.start()
+                setupBrowser()
+                setupBrowserEval()
+                browserWindowController?.show()
+                browserWindowController?.browserState.navigate(to: "https://tv4play.se")
             }
-            .frame(minWidth: 700, minHeight: 500)
+            .frame(minWidth: 340, minHeight: 400)
         }
         .windowStyle(.titleBar)
-        .defaultSize(width: 900, height: 700)
+        .defaultSize(width: 400, height: 700)
     }
 
-    private func setupToolbar(for dir: String) {
-        let manager = ToolbarConfigManager(workingDir: dir)
-        toolbarConfigManager = manager
-        toolbarController = FloatingToolbarController(
-            configManager: manager,
-            workingDir: dir,
-            onPrompt: { prompt in
-                backend.send(prompt: prompt, workingDir: dir)
-            }
-        )
-    }
-
-    private func setupGitWindow(for dir: String) {
-        gitWindowController = GitWindowController(
-            workingDir: dir,
-            onPrompt: { prompt in
-                backend.send(prompt: prompt, workingDir: dir)
-            }
-        )
-    }
-
-    private func setupBrowser(for dir: String) {
+    private func setupBrowser() {
         browserWindowController = BrowserWindowController(
-            workingDir: dir,
+            workingDir: workingDir,
             onPrompt: { prompt in
-                backend.send(prompt: prompt, workingDir: dir)
+                backend.send(prompt: prompt, workingDir: workingDir)
             }
         )
     }
