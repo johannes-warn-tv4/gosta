@@ -81,7 +81,9 @@ final class BrowserState: ObservableObject {
     let webView: WKWebView = {
         let config = WKWebViewConfiguration()
         config.preferences.isElementFullscreenEnabled = true
-        return WKWebView(frame: .zero, configuration: config)
+        let wv = WKWebView(frame: .zero, configuration: config)
+        wv.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15"
+        return wv
     }()
 
     func navigate(to urlString: String) {
