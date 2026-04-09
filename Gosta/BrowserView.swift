@@ -398,6 +398,8 @@ struct WebViewWrapper: NSViewRepresentable {
 
 struct BrowserView: View {
     @ObservedObject var state: BrowserState
+    @State private var showingCSS = false
+    @State private var cssText = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -441,21 +443,60 @@ struct BrowserView: View {
                 .foregroundStyle(state.isInspecting ? .blue : .secondary)
                 .help("Inspect element")
 
-                if !state.sessionCSS.isEmpty {
-                    Button(action: { state.clearSessionCSS() }) {
-                        Image(systemName: "paintbrush")
-                            .font(.system(size: 12, weight: .medium))
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.orange)
-                    .help("Clear session CSS")
+                Button(action: { showingCSS.toggle() }) {
+                    Image(systemName: "paintbrush")
+                        .font(.system(size: 12, weight: .medium))
                 }
+                .buttonStyle(.plain)
+                .foregroundStyle(state.sessionCSS.isEmpty ? Color.secondary : Color.orange)
+                .help("Edit session CSS")
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(Color(.windowBackgroundColor))
 
             Divider()
+
+            if showingCSS {
+                // CSS editor panel
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text("Session CSS")
+                            .font(.caption)
+                            .fontWeight(.semibold)
+                        Spacer()
+                        Button("Apply") {
+                            state.setSessionCSS(cssText)
+                        }
+                        .font(.caption)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.blue)
+                        Button("Clear") {
+                            cssText = ""
+                            state.clearSessionCSS()
+                        }
+                        .font(.caption)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.red)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.top, 6)
+
+                    TextEditor(text: $cssText)
+                        .font(.system(.caption, design: .monospaced))
+                        .frame(height: 120)
+                        .padding(.horizontal, 6)
+                        .scrollContentBackground(.hidden)
+                        .background(Color(.textBackgroundColor))
+                }
+                .background(Color(.controlBackgroundColor))
+                .onAppear { cssText = state.sessionCSS }
+                .onChange(of: state.sessionCSS) { _, newCSS in
+                    if cssText != newCSS { cssText = newCSS }
+                }
+
+                Divider()
+            }
 
             // Web content
             WebViewWrapper(webView: state.webView, state: state)
