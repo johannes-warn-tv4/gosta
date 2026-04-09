@@ -104,6 +104,14 @@ struct ContentView: View {
 
             Spacer()
 
+            Button(action: clearContext) {
+                Image(systemName: "trash")
+                    .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .help("Clear conversation")
+            .disabled(backend.messages.isEmpty)
+
             Button(action: { showingLog.toggle() }) {
                 Image(systemName: "ladybug")
                     .foregroundStyle(.secondary)
@@ -219,4 +227,9 @@ struct ContentView: View {
         backend.send(prompt: trimmed, workingDir: workingDir, browserContext: browserContext)
     }
 
+    private func clearContext() {
+        backend.messages.removeAll()
+        backend.resetSession()
+        lastSentURL = nil
+    }
 }

@@ -132,6 +132,13 @@ final class BackendService: ObservableObject {
         webSocket?.send(.string(json)) { _ in }
     }
 
+    func resetSession() {
+        let payload: [String: Any] = ["type": "reset"]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let json = String(data: data, encoding: .utf8) else { return }
+        webSocket?.send(.string(json)) { _ in }
+    }
+
     func abort() {
         guard let id = currentQueryId else { return }
         let payload: [String: Any] = ["type": "abort", "id": id]

@@ -153,6 +153,12 @@ wss.on("connection", (ws) => {
       return;
     }
 
+    if (msg.type === "reset") {
+      sessionId = null;
+      console.error("[gösta] session reset");
+      return;
+    }
+
     if (msg.type === "abort") {
       const controller = activeControllers.get(msg.id);
       if (controller) {
