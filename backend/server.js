@@ -153,12 +153,21 @@ wss.on("connection", (ws) => {
       let fullPrompt = prompt;
       if (browserContext?.open) {
         const page = browserContext.title || browserContext.url || "unknown page";
-        fullPrompt =
+        let hint =
           `[The user has a web browser open showing "${page}". ` +
           `Use the mcp__browser__eval tool to evaluate JavaScript in the page — ` +
           `you can read DOM state, modify elements, extract data, etc. ` +
-          `The return value of the JS expression is sent back to you.]\n\n` +
-          prompt;
+          `The return value of the JS expression is sent back to you.]`;
+
+        if (browserContext.selectedElement) {
+          const el = browserContext.selectedElement;
+          hint +=
+            `\n\n[The user has selected this element on the page:\n` +
+            `Selector: ${el.selector}\n` +
+            `HTML: ${el.outerHTML}]`;
+        }
+
+        fullPrompt = hint + "\n\n" + prompt;
       }
 
       try {

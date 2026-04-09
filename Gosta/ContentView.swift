@@ -6,6 +6,7 @@ struct ContentView: View {
     @State var workingDir: String
     @State private var showingLog = false
     var browserWindowController: BrowserWindowController?
+    @ObservedObject var browserState: BrowserState
 
     var body: some View {
         VStack(spacing: 0) {
@@ -54,6 +55,34 @@ struct ContentView: View {
             }
 
             Divider()
+
+            // Selected element indicator
+            if let el = browserState.selectedElement {
+                HStack(spacing: 6) {
+                    Image(systemName: "cursorarrow.click.2")
+                        .font(.caption2)
+                        .foregroundStyle(.blue)
+                    Text("\(el.tagName)")
+                        .fontWeight(.medium)
+                    if !el.textPreview.isEmpty {
+                        Text("— \(el.textPreview.prefix(60))")
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    Spacer()
+                    Button(action: { browserState.selectedElement = nil }) {
+                        Image(systemName: "xmark")
+                            .font(.caption2)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .background(Color(.controlBackgroundColor))
+            }
 
             // Input
             inputBar
@@ -169,6 +198,14 @@ struct ContentView: View {
                 "url": browser.browserState.currentURL?.absoluteString ?? "",
                 "title": browser.browserState.pageTitle
             ]
+            if let el = browser.browserState.selectedElement {
+                browserContext?["selectedElement"] = [
+                    "selector": el.selector,
+                    "tagName": el.tagName,
+                    "outerHTML": el.outerHTML
+                ]
+                browser.browserState.selectedElement = nil
+            }
         }
 
         backend.send(prompt: trimmed, workingDir: workingDir, browserContext: browserContext)

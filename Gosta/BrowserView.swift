@@ -10,9 +10,10 @@ final class BrowserWindowController: ObservableObject {
     private var onPrompt: (String) -> Void
 
     @Published var isVisible = false
-    let browserState = BrowserState()
+    let browserState: BrowserState
 
-    init(workingDir: String, onPrompt: @escaping (String) -> Void) {
+    init(browserState: BrowserState, workingDir: String, onPrompt: @escaping (String) -> Void) {
+        self.browserState = browserState
         self.workingDir = workingDir
         self.onPrompt = onPrompt
     }
@@ -68,6 +69,33 @@ final class BrowserWindowController: ObservableObject {
     }
 }
 
+// MARK: - Inspect Types
+
+struct SelectedElement {
+    let selector: String
+    let tagName: String
+    let textPreview: String
+    let outerHTML: String
+}
+
+private class InspectMessageHandler: NSObject, WKScriptMessageHandler {
+    var onSelect: ((SelectedElement) -> Void)?
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? String,
+              let data = body.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
+
+        let element = SelectedElement(
+            selector: json["selector"] as? String ?? "",
+            tagName: json["tagName"] as? String ?? "",
+            textPreview: json["textPreview"] as? String ?? "",
+            outerHTML: json["outerHTML"] as? String ?? ""
+        )
+        DispatchQueue.main.async { self.onSelect?(element) }
+    }
+}
+
 // MARK: - Browser State
 
 final class BrowserState: ObservableObject {
@@ -77,14 +105,25 @@ final class BrowserState: ObservableObject {
     @Published var canGoBack = false
     @Published var canGoForward = false
     @Published var pageTitle: String = ""
+    @Published var isInspecting = false
+    @Published var selectedElement: SelectedElement?
 
-    let webView: WKWebView = {
+    let webView: WKWebView
+    private let inspectHandler = InspectMessageHandler()
+
+    init() {
         let config = WKWebViewConfiguration()
         config.preferences.isElementFullscreenEnabled = true
+        config.userContentController.add(inspectHandler, name: "gostaInspect")
         let wv = WKWebView(frame: .zero, configuration: config)
         wv.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15"
-        return wv
-    }()
+        webView = wv
+
+        inspectHandler.onSelect = { [weak self] element in
+            self?.selectedElement = element
+            self?.isInspecting = false
+        }
+    }
 
     func navigate(to urlString: String) {
         var str = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -129,6 +168,105 @@ final class BrowserState: ObservableObject {
             }
         }
     }
+
+    // MARK: - Inspect mode
+
+    func toggleInspect() {
+        if isInspecting {
+            webView.evaluateJavaScript("if(window.__gostaInspectCleanup) window.__gostaInspectCleanup()") { _, _ in }
+            isInspecting = false
+        } else {
+            selectedElement = nil
+            isInspecting = true
+            webView.evaluateJavaScript(Self.inspectJS) { _, _ in }
+        }
+    }
+
+    private static let inspectJS = """
+    (function() {
+      if (window.__gostaInspectCleanup) window.__gostaInspectCleanup();
+
+      var overlay = document.createElement('div');
+      overlay.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;background:rgba(59,130,246,0.12);border:2px solid rgba(59,130,246,0.7);border-radius:2px;transition:all 0.05s ease;display:none;';
+      document.documentElement.appendChild(overlay);
+
+      var label = document.createElement('div');
+      label.style.cssText = 'position:fixed;z-index:2147483647;pointer-events:none;background:#1e293b;color:#e2e8f0;font:11px/1.4 -apple-system,sans-serif;padding:2px 6px;border-radius:3px;white-space:nowrap;display:none;';
+      document.documentElement.appendChild(label);
+
+      var current = null;
+
+      function getSelector(el) {
+        if (el.id) return '#' + CSS.escape(el.id);
+        var parts = [];
+        while (el && el !== document.documentElement) {
+          var seg = el.tagName.toLowerCase();
+          if (el.id) { parts.unshift('#' + CSS.escape(el.id)); break; }
+          var cls = Array.from(el.classList || []).slice(0, 2).map(function(c) { return '.' + CSS.escape(c); }).join('');
+          if (cls) seg += cls;
+          parts.unshift(seg);
+          el = el.parentElement;
+        }
+        return parts.join(' > ');
+      }
+
+      function onMove(e) {
+        var el = document.elementFromPoint(e.clientX, e.clientY);
+        if (!el || el === overlay || el === label) return;
+        current = el;
+        var rect = el.getBoundingClientRect();
+        overlay.style.left = rect.left + 'px';
+        overlay.style.top = rect.top + 'px';
+        overlay.style.width = rect.width + 'px';
+        overlay.style.height = rect.height + 'px';
+        overlay.style.display = 'block';
+        var tag = el.tagName.toLowerCase();
+        var id = el.id ? '#' + el.id : '';
+        var cls = el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\\s+/).slice(0, 2).join('.') : '';
+        label.textContent = tag + id + cls;
+        var lx = rect.left;
+        var ly = rect.top - 22;
+        if (ly < 0) ly = rect.bottom + 4;
+        label.style.left = lx + 'px';
+        label.style.top = ly + 'px';
+        label.style.display = 'block';
+      }
+
+      function onClick(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        var el = current || document.elementFromPoint(e.clientX, e.clientY);
+        if (!el || el === overlay || el === label) return;
+        var info = {
+          selector: getSelector(el),
+          tagName: el.tagName.toLowerCase(),
+          textPreview: (el.textContent || '').trim().substring(0, 200),
+          outerHTML: el.outerHTML.substring(0, 1000)
+        };
+        window.webkit.messageHandlers.gostaInspect.postMessage(JSON.stringify(info));
+        cleanup();
+      }
+
+      function onKey(e) {
+        if (e.key === 'Escape') { cleanup(); }
+      }
+
+      function cleanup() {
+        document.removeEventListener('mousemove', onMove, true);
+        document.removeEventListener('click', onClick, true);
+        document.removeEventListener('keydown', onKey, true);
+        if (overlay.parentNode) overlay.remove();
+        if (label.parentNode) label.remove();
+        delete window.__gostaInspectCleanup;
+      }
+
+      window.__gostaInspectCleanup = cleanup;
+      document.addEventListener('mousemove', onMove, true);
+      document.addEventListener('click', onClick, true);
+      document.addEventListener('keydown', onKey, true);
+    })();
+    """
 }
 
 // MARK: - WebView Wrapper
@@ -226,6 +364,14 @@ struct BrowserView: View {
                     .onSubmit {
                         state.navigate(to: state.urlString)
                     }
+
+                Button(action: { state.toggleInspect() }) {
+                    Image(systemName: "cursorarrow.click.2")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(state.isInspecting ? .blue : .secondary)
+                .help("Inspect element")
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
