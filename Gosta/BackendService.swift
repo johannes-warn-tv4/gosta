@@ -418,10 +418,20 @@ final class BackendService: ObservableObject {
                         }
                     }
 
+                    // Detect image file reads for inline preview
+                    var imgPath: String?
+                    if toolName == "Read",
+                       let input = block["input"] as? [String: Any],
+                       let path = input["file_path"] as? String,
+                       path.hasSuffix(".png") || path.hasSuffix(".jpg") || path.hasSuffix(".jpeg") || path.hasSuffix(".webp") {
+                        imgPath = path
+                    }
+
                     messages.append(ChatMessage(
                         role: .tool,
                         content: toolInput.isEmpty ? toolName : toolInput,
-                        toolName: toolName
+                        toolName: toolName,
+                        imagePath: imgPath
                     ))
                 }
             }
@@ -449,16 +459,10 @@ final class BackendService: ObservableObject {
                         : resultContent
 
                     if !truncated.isEmpty {
-                        // Detect screenshot results and attach the image path
-                        var imgPath: String?
-                        if resultContent.hasPrefix("Screenshot saved to ") {
-                            imgPath = String(resultContent.dropFirst("Screenshot saved to ".count))
-                        }
                         messages.append(ChatMessage(
                             role: .toolResult,
                             content: truncated,
-                            isCollapsed: imgPath == nil && resultContent.count > 200,
-                            imagePath: imgPath
+                            isCollapsed: resultContent.count > 200
                         ))
                     }
                 }

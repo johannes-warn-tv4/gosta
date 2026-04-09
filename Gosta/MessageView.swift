@@ -64,34 +64,27 @@ struct MessageView: View {
     // MARK: - Tool call (compact row)
 
     private var toolCallRow: some View {
-        HStack(spacing: 6) {
-            Image(systemName: iconForTool(message.toolName ?? ""))
-                .font(.system(size: 11))
-                .foregroundStyle(.purple)
-                .frame(width: 16)
-
-            Text(message.toolName ?? "Tool")
-                .font(.system(.caption, design: .monospaced))
-                .fontWeight(.semibold)
-                .foregroundStyle(.purple)
-
-            Text(message.content)
-                .font(.system(.caption, design: .monospaced))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-        }
-        .padding(.horizontal, 40)
-        .padding(.vertical, 2)
-    }
-
-    // MARK: - Tool result (collapsible)
-
-    private var toolResultRow: some View {
         VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Image(systemName: iconForTool(message.toolName ?? ""))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.purple)
+                    .frame(width: 16)
+
+                Text(message.toolName ?? "Tool")
+                    .font(.system(.caption, design: .monospaced))
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.purple)
+
+                Text(message.content)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+
             if let path = message.imagePath,
                let nsImage = NSImage(contentsOfFile: path) {
-                // Screenshot preview
                 Image(nsImage: nsImage)
                     .resizable()
                     .aspectRatio(contentMode: .fit)
@@ -101,37 +94,44 @@ struct MessageView: View {
                         NSWorkspace.shared.open(URL(fileURLWithPath: path))
                     }
                     .help("Click to open in Preview")
-            } else {
-                Button(action: { withAnimation(.easeInOut(duration: 0.15)) { isExpanded.toggle() } }) {
-                    HStack(spacing: 4) {
-                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                            .font(.system(size: 9))
-                        Text("Output")
-                            .font(.system(.caption, design: .monospaced))
-                        Text("(\(message.content.count) chars)")
-                            .font(.system(.caption2, design: .monospaced))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 40)
+        .padding(.vertical, 2)
+    }
 
-                if isExpanded {
-                    Text(message.content)
+    // MARK: - Tool result (collapsible)
+
+    private var toolResultRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button(action: { withAnimation(.easeInOut(duration: 0.15)) { isExpanded.toggle() } }) {
+                HStack(spacing: 4) {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9))
+                    Text("Output")
                         .font(.system(.caption, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Color(.controlBackgroundColor))
-                        .cornerRadius(6)
+                    Text("(\(message.content.count) chars)")
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(.tertiary)
                 }
+                .foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+
+            if isExpanded {
+                Text(message.content)
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .padding(8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(.controlBackgroundColor))
+                    .cornerRadius(6)
             }
         }
         .padding(.horizontal, 40)
         .padding(.vertical, 2)
         .onAppear {
-            // Auto-expand short results
             isExpanded = !message.isCollapsed
         }
     }
