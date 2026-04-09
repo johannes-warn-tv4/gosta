@@ -107,6 +107,7 @@ final class BrowserState: ObservableObject {
     @Published var pageTitle: String = ""
     @Published var isInspecting = false
     @Published var selectedElement: SelectedElement?
+    @Published var sessionCSS: String = ""
 
     let webView: WKWebView
     private let inspectHandler = InspectMessageHandler()
@@ -165,6 +166,34 @@ final class BrowserState: ObservableObject {
         } else {
             webView.reload()
         }
+    }
+
+    // MARK: - Session CSS
+
+    func setSessionCSS(_ css: String) {
+        sessionCSS = css
+        injectSessionCSS()
+    }
+
+    func clearSessionCSS() {
+        sessionCSS = ""
+        injectSessionCSS()
+    }
+
+    /// Inject current sessionCSS into the live page via a <style> tag.
+    func injectSessionCSS() {
+        let escaped = sessionCSS
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "`", with: "\\`")
+            .replacingOccurrences(of: "$", with: "\\$")
+        let js = """
+        (function() {
+          var el = document.getElementById('__gosta_session_css');
+          if (!el) { el = document.createElement('style'); el.id = '__gosta_session_css'; document.documentElement.appendChild(el); }
+          el.textContent = `\(escaped)`;
+        })();
+        """
+        webView.evaluateJavaScript(js) { _, _ in }
     }
 
     /// Evaluate JavaScript in the live page and return the result (or error) via callback.
@@ -342,6 +371,10 @@ struct WebViewWrapper: NSViewRepresentable {
                 self.state.canGoBack = webView.canGoBack
                 self.state.canGoForward = webView.canGoForward
                 self.state.pageTitle = webView.title ?? ""
+                // Re-inject session CSS on navigation
+                if !self.state.sessionCSS.isEmpty {
+                    self.state.injectSessionCSS()
+                }
             }
         }
 
@@ -407,6 +440,16 @@ struct BrowserView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(state.isInspecting ? .blue : .secondary)
                 .help("Inspect element")
+
+                if !state.sessionCSS.isEmpty {
+                    Button(action: { state.clearSessionCSS() }) {
+                        Image(systemName: "paintbrush")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.orange)
+                    .help("Clear session CSS")
+                }
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)

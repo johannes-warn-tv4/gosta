@@ -65,5 +65,13 @@ struct GostaApp: App {
                 }
             }
         }
+        backend.onBrowserSetCSS = { reqId, css in
+            guard browser.isVisible else {
+                self.backend.sendBrowserResult(reqId: reqId, result: nil, error: "Browser window is not open")
+                return
+            }
+            self.browserState.setSessionCSS(css)
+            self.backend.sendBrowserResult(reqId: reqId, result: "ok", error: nil)
+        }
     }
 }

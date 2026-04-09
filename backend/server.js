@@ -122,6 +122,24 @@ const browserServer = createSdkMcpServer({
         }
       }
     ),
+    tool(
+      "set_css",
+      "Set the session CSS that is persistently applied to every page in the browser. This CSS survives page navigations. Pass the complete CSS — it replaces any previous session CSS. To clear, pass an empty string.",
+      { css: z.string().describe("The full CSS to apply to the page") },
+      async ({ css }) => {
+        try {
+          await browserRequest("browser_set_css", { css });
+          return {
+            content: [{ type: "text", text: css ? "Session CSS updated" : "Session CSS cleared" }],
+          };
+        } catch (err) {
+          return {
+            content: [{ type: "text", text: `Error: ${err.message}` }],
+            isError: true,
+          };
+        }
+      }
+    ),
   ],
 });
 
@@ -213,18 +231,20 @@ wss.on("connection", (ws) => {
             "Grep",
             "mcp__browser__eval",
             "mcp__browser__screenshot",
+            "mcp__browser__set_css",
           ],
           mcpServers: { browser: browserServer },
           appendSystemPrompt: browserContext?.open
             ? [
-                "You are a browser assistant. You have access to a live browser via two tools:",
+                "You are a browser assistant. You have access to a live browser via these tools:",
                 "- mcp__browser__eval: evaluate JS in the page (read DOM, modify elements, extract data)",
                 "- mcp__browser__screenshot: save a screenshot to a given path, then Read it to see the page",
+                "- mcp__browser__set_css: set persistent session CSS applied to every page (survives navigation)",
                 "",
                 "Workflow for making visual changes:",
                 "1. If no screenshot was provided, take one first to understand the current visual state",
                 "2. Use eval to inspect the relevant DOM structure",
-                "3. Make your changes via eval",
+                "3. Make your changes — prefer set_css for styling, eval for DOM/structural changes",
                 "4. Take a verification screenshot to confirm the result looks correct",
                 "5. If something looks off, iterate",
                 "",

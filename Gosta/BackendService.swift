@@ -34,6 +34,7 @@ final class BackendService: ObservableObject {
     /// Set by GostaApp to bridge to BrowserState.
     var onBrowserEval: ((_ reqId: String, _ code: String) -> Void)?
     var onBrowserScreenshot: ((_ reqId: String, _ path: String) -> Void)?
+    var onBrowserSetCSS: ((_ reqId: String, _ css: String) -> Void)?
 
     private var nodeProcess: Process?
     private var webSocket: URLSessionWebSocketTask?
@@ -327,6 +328,19 @@ final class BackendService: ObservableObject {
             DispatchQueue.main.async {
                 if let handler = self.onBrowserScreenshot {
                     handler(reqId, path)
+                } else {
+                    self.sendBrowserResult(reqId: reqId, result: nil, error: "Browser is not available")
+                }
+            }
+            return
+        }
+
+        if type == "browser_set_css" {
+            let reqId = json["reqId"] as? String ?? ""
+            let css = json["css"] as? String ?? ""
+            DispatchQueue.main.async {
+                if let handler = self.onBrowserSetCSS {
+                    handler(reqId, css)
                 } else {
                     self.sendBrowserResult(reqId: reqId, result: nil, error: "Browser is not available")
                 }
