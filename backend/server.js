@@ -165,6 +165,27 @@ const browserServer = createSdkMcpServer({
         }
       }
     ),
+    tool(
+      "add_script",
+      "Save a named JavaScript snippet that persists across page navigations. Use this for DOM mutations you want to keep (layout changes, element modifications, etc.). The script runs immediately and replays on every navigation.",
+      {
+        name: z.string().describe("Short descriptive name for the script (e.g. 'Grid layout', 'Hide sidebar')"),
+        code: z.string().describe("JavaScript code to execute and save"),
+      },
+      async ({ name, code }) => {
+        try {
+          await browserRequest("browser_add_script", { name, code });
+          return {
+            content: [{ type: "text", text: `Script "${name}" saved and executed` }],
+          };
+        } catch (err) {
+          return {
+            content: [{ type: "text", text: `Error: ${err.message}` }],
+            isError: true,
+          };
+        }
+      }
+    ),
   ],
 });
 
@@ -257,6 +278,7 @@ wss.on("connection", (ws) => {
             "mcp__browser__eval",
             "mcp__browser__screenshot",
             "mcp__browser__set_css",
+            "mcp__browser__add_script",
           ],
           mcpServers: { browser: browserServer },
           appendSystemPrompt: browserContext?.open
@@ -266,6 +288,7 @@ wss.on("connection", (ws) => {
                 "- mcp__browser__screenshot: save a screenshot to a given path, then Read it to see the page",
                 "  - pass `measure: ['.selector']` to get element dimensions and styles alongside the screenshot",
                 "- mcp__browser__set_css: set persistent session CSS applied to every page (survives navigation)",
+                "- mcp__browser__add_script: save a named JS snippet that persists and replays on navigation",
                 "",
                 "Helper functions available on every page (window.__gosta):",
                 "- __gosta.measure('.sel') → { width, height, x, y, fontSize, padding, margin, display, ... }",

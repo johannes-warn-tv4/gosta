@@ -26,6 +26,15 @@ struct GostaApp: App {
                 browserState.navigate(to: "https://tv4play.se")
             }
             .frame(minWidth: 340, minHeight: 400)
+            .onOpenURL { url in
+                guard url.pathExtension == "gosta-website" else { return }
+                do {
+                    try browserState.loadProject(from: url.path)
+                    browserWindowController?.show()
+                } catch {
+                    print("[gosta] Failed to open project: \(error)")
+                }
+            }
         }
         .windowStyle(.titleBar)
         .defaultSize(width: 400, height: 700)
@@ -71,6 +80,14 @@ struct GostaApp: App {
                 return
             }
             self.browserState.setSessionCSS(css)
+            self.backend.sendBrowserResult(reqId: reqId, result: "ok", error: nil)
+        }
+        backend.onBrowserAddScript = { reqId, name, code in
+            guard browser.isVisible else {
+                self.backend.sendBrowserResult(reqId: reqId, result: nil, error: "Browser window is not open")
+                return
+            }
+            self.browserState.addScript(name: name, code: code)
             self.backend.sendBrowserResult(reqId: reqId, result: "ok", error: nil)
         }
     }

@@ -108,6 +108,7 @@ final class BrowserState: ObservableObject {
     @Published var isInspecting = false
     @Published var selectedElement: SelectedElement?
     @Published var sessionCSS: String = ""
+    @Published var sessionScripts: [(name: String, code: String)] = []
 
     let webView: WKWebView
     private let inspectHandler = InspectMessageHandler()
@@ -199,6 +200,55 @@ final class BrowserState: ObservableObject {
         })();
         """
         webView.evaluateJavaScript(js) { _, _ in }
+    }
+
+    // MARK: - Session scripts
+
+    func addScript(name: String, code: String) {
+        sessionScripts.append((name: name, code: code))
+        webView.evaluateJavaScript(code) { _, _ in }
+    }
+
+    func clearScripts() {
+        sessionScripts.removeAll()
+    }
+
+    func replayScripts() {
+        for script in sessionScripts {
+            webView.evaluateJavaScript(script.code) { _, _ in }
+        }
+    }
+
+    // MARK: - Save / Load .gosta-website
+
+    struct WebsiteProject: Codable {
+        var url: String
+        var css: String
+        var scripts: [Script]
+
+        struct Script: Codable {
+            var name: String
+            var code: String
+        }
+    }
+
+    func saveProject(to path: String) throws {
+        let project = WebsiteProject(
+            url: currentURL?.absoluteString ?? urlString,
+            css: sessionCSS,
+            scripts: sessionScripts.map { .init(name: $0.name, code: $0.code) }
+        )
+        let data = try JSONEncoder().encode(project)
+        try data.write(to: URL(fileURLWithPath: path))
+    }
+
+    func loadProject(from path: String) throws {
+        let data = try Data(contentsOf: URL(fileURLWithPath: path))
+        let project = try JSONDecoder().decode(WebsiteProject.self, from: data)
+        sessionCSS = project.css
+        sessionScripts = project.scripts.map { (name: $0.name, code: $0.code) }
+        navigate(to: project.url)
+        // CSS and scripts will be applied after navigation finishes
     }
 
     // MARK: - Helper JS (injected via WKUserScript on every page load)
@@ -444,9 +494,12 @@ struct WebViewWrapper: NSViewRepresentable {
                 self.state.canGoBack = webView.canGoBack
                 self.state.canGoForward = webView.canGoForward
                 self.state.pageTitle = webView.title ?? ""
-                // Re-inject session CSS on navigation
+                // Re-inject session CSS and scripts on navigation
                 if !self.state.sessionCSS.isEmpty {
                     self.state.injectSessionCSS()
+                }
+                if !self.state.sessionScripts.isEmpty {
+                    self.state.replayScripts()
                 }
             }
         }
@@ -523,6 +576,26 @@ struct BrowserView: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(state.sessionCSS.isEmpty ? Color.secondary : Color.orange)
                 .help("Edit session CSS")
+
+                Divider()
+                    .frame(height: 14)
+
+                Button(action: saveProject) {
+                    Image(systemName: "square.and.arrow.down")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .disabled(state.sessionCSS.isEmpty && state.sessionScripts.isEmpty)
+                .help("Save .gosta-website project")
+
+                Button(action: openProject) {
+                    Image(systemName: "folder")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .help("Open .gosta-website project")
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
@@ -573,6 +646,30 @@ struct BrowserView: View {
 
             // Web content
             WebViewWrapper(webView: state.webView, state: state)
+        }
+    }
+
+    private func saveProject() {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.init(filenameExtension: "gosta-website")!]
+        panel.nameFieldStringValue = (state.pageTitle.isEmpty ? "project" : state.pageTitle) + ".gosta-website"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try state.saveProject(to: url.path)
+        } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+
+    private func openProject() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.init(filenameExtension: "gosta-website")!]
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try state.loadProject(from: url.path)
+        } catch {
+            NSAlert(error: error).runModal()
         }
     }
 }

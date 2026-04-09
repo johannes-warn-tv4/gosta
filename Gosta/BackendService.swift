@@ -35,6 +35,7 @@ final class BackendService: ObservableObject {
     var onBrowserEval: ((_ reqId: String, _ code: String) -> Void)?
     var onBrowserScreenshot: ((_ reqId: String, _ path: String) -> Void)?
     var onBrowserSetCSS: ((_ reqId: String, _ css: String) -> Void)?
+    var onBrowserAddScript: ((_ reqId: String, _ name: String, _ code: String) -> Void)?
 
     private var nodeProcess: Process?
     private var webSocket: URLSessionWebSocketTask?
@@ -341,6 +342,20 @@ final class BackendService: ObservableObject {
             DispatchQueue.main.async {
                 if let handler = self.onBrowserSetCSS {
                     handler(reqId, css)
+                } else {
+                    self.sendBrowserResult(reqId: reqId, result: nil, error: "Browser is not available")
+                }
+            }
+            return
+        }
+
+        if type == "browser_add_script" {
+            let reqId = json["reqId"] as? String ?? ""
+            let name = json["name"] as? String ?? ""
+            let code = json["code"] as? String ?? ""
+            DispatchQueue.main.async {
+                if let handler = self.onBrowserAddScript {
+                    handler(reqId, name, code)
                 } else {
                     self.sendBrowserResult(reqId: reqId, result: nil, error: "Browser is not available")
                 }
