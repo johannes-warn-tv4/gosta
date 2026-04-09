@@ -39,32 +39,32 @@ process.stdin.on("error", () => {
   process.exit(0);
 });
 
-// ── Browser eval bridge ─────────────────────────────────────────────
+// ── Browser bridge ──────────────────────────────────────────────────
 
 let currentWs = null;
-const pendingEvals = new Map(); // evalId → { resolve, reject, timer }
+const pendingRequests = new Map(); // reqId → { resolve, reject, timer }
 
-function requestBrowserEval(code) {
+function browserRequest(type, payload, timeoutMs = 10_000) {
   return new Promise((resolve, reject) => {
     if (!currentWs) {
       return reject(new Error("No browser connection"));
     }
-    const evalId = randomUUID();
+    const reqId = randomUUID();
     const timer = setTimeout(() => {
-      pendingEvals.delete(evalId);
-      reject(new Error("browser_eval timed out after 10 s"));
-    }, 10_000);
+      pendingRequests.delete(reqId);
+      reject(new Error(`${type} timed out after ${timeoutMs / 1000} s`));
+    }, timeoutMs);
 
-    pendingEvals.set(evalId, { resolve, reject, timer });
-    currentWs.send(JSON.stringify({ type: "browser_eval", evalId, code }));
+    pendingRequests.set(reqId, { resolve, reject, timer });
+    currentWs.send(JSON.stringify({ type, reqId, ...payload }));
   });
 }
 
-function resolveBrowserEval(msg) {
-  const pending = pendingEvals.get(msg.evalId);
+function resolveBrowserRequest(msg) {
+  const pending = pendingRequests.get(msg.reqId);
   if (!pending) return;
   clearTimeout(pending.timer);
-  pendingEvals.delete(msg.evalId);
+  pendingRequests.delete(msg.reqId);
   if (msg.error) {
     pending.reject(new Error(msg.error));
   } else {
@@ -72,12 +72,12 @@ function resolveBrowserEval(msg) {
   }
 }
 
-function rejectAllPendingEvals(reason) {
-  for (const [id, pending] of pendingEvals) {
+function rejectAllPendingRequests(reason) {
+  for (const [id, pending] of pendingRequests) {
     clearTimeout(pending.timer);
     pending.reject(new Error(reason));
   }
-  pendingEvals.clear();
+  pendingRequests.clear();
 }
 
 // ── MCP server (in-process) ─────────────────────────────────────────
@@ -92,9 +92,27 @@ const browserServer = createSdkMcpServer({
       { code: z.string().describe("JavaScript code to evaluate in the browser") },
       async ({ code }) => {
         try {
-          const result = await requestBrowserEval(code);
+          const result = await browserRequest("browser_eval", { code });
           return {
             content: [{ type: "text", text: String(result ?? "undefined") }],
+          };
+        } catch (err) {
+          return {
+            content: [{ type: "text", text: `Error: ${err.message}` }],
+            isError: true,
+          };
+        }
+      }
+    ),
+    tool(
+      "screenshot",
+      "Take a screenshot of the built-in browser and save it as a PNG file. Returns the file path. Use the Read tool to view the image.",
+      { path: z.string().describe("File path to save the screenshot PNG to (e.g. /tmp/screenshot.png)") },
+      async ({ path }) => {
+        try {
+          const result = await browserRequest("browser_screenshot", { path });
+          return {
+            content: [{ type: "text", text: `Screenshot saved to ${result}` }],
           };
         } catch (err) {
           return {
@@ -130,8 +148,8 @@ wss.on("connection", (ws) => {
       return;
     }
 
-    if (msg.type === "browser_eval_result") {
-      resolveBrowserEval(msg);
+    if (msg.type === "browser_result") {
+      resolveBrowserRequest(msg);
       return;
     }
 
@@ -181,6 +199,7 @@ wss.on("connection", (ws) => {
             "Glob",
             "Grep",
             "mcp__browser__eval",
+            "mcp__browser__screenshot",
           ],
           mcpServers: { browser: browserServer },
           abortController,
@@ -224,7 +243,7 @@ wss.on("connection", (ws) => {
   ws.on("close", () => {
     console.error(`[gösta] client disconnected`);
     currentWs = null;
-    rejectAllPendingEvals("WebSocket disconnected");
+    rejectAllPendingRequests("WebSocket disconnected");
     // Abort all active queries for this connection
     for (const [id, controller] of activeControllers) {
       controller.abort();

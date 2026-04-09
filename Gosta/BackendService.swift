@@ -30,9 +30,10 @@ final class BackendService: ObservableObject {
     @Published var isProcessing = false
     @Published var statusLog: [String] = []
 
-    /// Callback for browser eval requests from the MCP tool.
-    /// Set by ContentView to bridge to BrowserWindowController.
-    var onBrowserEval: ((_ evalId: String, _ code: String) -> Void)?
+    /// Callbacks for browser MCP tool requests.
+    /// Set by GostaApp to bridge to BrowserState.
+    var onBrowserEval: ((_ reqId: String, _ code: String) -> Void)?
+    var onBrowserScreenshot: ((_ reqId: String, _ path: String) -> Void)?
 
     private var nodeProcess: Process?
     private var webSocket: URLSessionWebSocketTask?
@@ -116,10 +117,10 @@ final class BackendService: ObservableObject {
         }
     }
 
-    func sendBrowserEvalResult(evalId: String, result: String?, error: String?) {
+    func sendBrowserResult(reqId: String, result: String?, error: String?) {
         var payload: [String: Any] = [
-            "type": "browser_eval_result",
-            "evalId": evalId
+            "type": "browser_result",
+            "reqId": reqId
         ]
         if let error {
             payload["error"] = error
@@ -299,15 +300,28 @@ final class BackendService: ObservableObject {
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let type = json["type"] as? String else { return }
 
-        // browser_eval requests are handled outside the main queue to avoid blocking
+        // Browser tool requests
         if type == "browser_eval" {
-            let evalId = json["evalId"] as? String ?? ""
+            let reqId = json["reqId"] as? String ?? ""
             let code = json["code"] as? String ?? ""
             DispatchQueue.main.async {
                 if let handler = self.onBrowserEval {
-                    handler(evalId, code)
+                    handler(reqId, code)
                 } else {
-                    self.sendBrowserEvalResult(evalId: evalId, result: nil, error: "Browser is not available")
+                    self.sendBrowserResult(reqId: reqId, result: nil, error: "Browser is not available")
+                }
+            }
+            return
+        }
+
+        if type == "browser_screenshot" {
+            let reqId = json["reqId"] as? String ?? ""
+            let path = json["path"] as? String ?? "/tmp/gosta-screenshot.png"
+            DispatchQueue.main.async {
+                if let handler = self.onBrowserScreenshot {
+                    handler(reqId, path)
+                } else {
+                    self.sendBrowserResult(reqId: reqId, result: nil, error: "Browser is not available")
                 }
             }
             return

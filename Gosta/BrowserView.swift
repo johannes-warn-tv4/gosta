@@ -169,6 +169,30 @@ final class BrowserState: ObservableObject {
         }
     }
 
+    /// Take a screenshot of the web view and write it to the given path. Returns the path on success.
+    func takeScreenshot(to path: String, completion: @escaping (_ path: String?, _ error: String?) -> Void) {
+        let config = WKSnapshotConfiguration()
+        webView.takeSnapshot(with: config) { image, error in
+            if let error {
+                completion(nil, error.localizedDescription)
+                return
+            }
+            guard let image,
+                  let tiff = image.tiffRepresentation,
+                  let bitmap = NSBitmapImageRep(data: tiff),
+                  let png = bitmap.representation(using: .png, properties: [:]) else {
+                completion(nil, "Failed to capture screenshot")
+                return
+            }
+            do {
+                try png.write(to: URL(fileURLWithPath: path))
+                completion(path, nil)
+            } catch {
+                completion(nil, error.localizedDescription)
+            }
+        }
+    }
+
     // MARK: - Inspect mode
 
     func toggleInspect() {

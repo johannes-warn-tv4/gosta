@@ -43,14 +43,25 @@ struct GostaApp: App {
 
     private func setupBrowserEval() {
         guard let browser = browserWindowController else { return }
-        backend.onBrowserEval = { evalId, code in
+        backend.onBrowserEval = { reqId, code in
             guard browser.isVisible else {
-                self.backend.sendBrowserEvalResult(evalId: evalId, result: nil, error: "Browser window is not open")
+                self.backend.sendBrowserResult(reqId: reqId, result: nil, error: "Browser window is not open")
                 return
             }
             self.browserState.evaluateJS(code) { result, error in
                 DispatchQueue.main.async {
-                    self.backend.sendBrowserEvalResult(evalId: evalId, result: result, error: error)
+                    self.backend.sendBrowserResult(reqId: reqId, result: result, error: error)
+                }
+            }
+        }
+        backend.onBrowserScreenshot = { reqId, path in
+            guard browser.isVisible else {
+                self.backend.sendBrowserResult(reqId: reqId, result: nil, error: "Browser window is not open")
+                return
+            }
+            self.browserState.takeScreenshot(to: path) { resultPath, error in
+                DispatchQueue.main.async {
+                    self.backend.sendBrowserResult(reqId: reqId, result: resultPath, error: error)
                 }
             }
         }
