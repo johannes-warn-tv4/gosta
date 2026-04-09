@@ -106,13 +106,38 @@ const browserServer = createSdkMcpServer({
     ),
     tool(
       "screenshot",
-      "Take a screenshot of the built-in browser and save it as a PNG file. Returns the file path. Use the Read tool to view the image.",
-      { path: z.string().describe("File path to save the screenshot PNG to (e.g. /tmp/screenshot.png)") },
-      async ({ path }) => {
+      "Take a screenshot of the built-in browser and save it as a PNG file. Optionally measure elements by passing CSS selectors — returns their dimensions and styles alongside the screenshot path. Always pass selectors when verifying visual changes.",
+      {
+        path: z.string().describe("File path to save the screenshot PNG to (e.g. /tmp/screenshot.png)"),
+        measure: z.array(z.string()).optional().describe("CSS selectors to measure (returns width, height, position, key styles)"),
+      },
+      async ({ path, measure }) => {
         try {
-          const result = await browserRequest("browser_screenshot", { path });
+          const screenshotPath = await browserRequest("browser_screenshot", { path });
+          let info = `Screenshot saved to ${screenshotPath}`;
+
+          if (measure?.length) {
+            const js = `JSON.stringify(${JSON.stringify(measure)}.map(function(sel) {
+              return Object.assign({ selector: sel }, __gosta.measure(sel));
+            }))`;
+            try {
+              const raw = await browserRequest("browser_eval", { code: js });
+              const measurements = JSON.parse(raw);
+              info += "\n\nMeasurements:";
+              for (const m of measurements) {
+                if (m.error) {
+                  info += `\n  ${m.selector}: ${m.error}`;
+                } else {
+                  info += `\n  ${m.selector}: ${m.width}x${m.height} at (${m.x},${m.y}) fontSize=${m.fontSize} padding=${m.padding} margin=${m.margin} display=${m.display}`;
+                }
+              }
+            } catch {
+              info += "\n\n(measurement failed — helpers may not be loaded yet)";
+            }
+          }
+
           return {
-            content: [{ type: "text", text: `Screenshot saved to ${result}` }],
+            content: [{ type: "text", text: info }],
           };
         } catch (err) {
           return {
@@ -239,16 +264,23 @@ wss.on("connection", (ws) => {
                 "You are a browser assistant. You have access to a live browser via these tools:",
                 "- mcp__browser__eval: evaluate JS in the page (read DOM, modify elements, extract data)",
                 "- mcp__browser__screenshot: save a screenshot to a given path, then Read it to see the page",
+                "  - pass `measure: ['.selector']` to get element dimensions and styles alongside the screenshot",
                 "- mcp__browser__set_css: set persistent session CSS applied to every page (survives navigation)",
+                "",
+                "Helper functions available on every page (window.__gosta):",
+                "- __gosta.measure('.sel') → { width, height, x, y, fontSize, padding, margin, display, ... }",
+                "- __gosta.measureAll('.sel') → array of measurements for all matching elements",
+                "- __gosta.tree('.sel', depth) → DOM subtree summary with tag, class, and sizes",
                 "",
                 "Workflow for making visual changes:",
                 "1. If no screenshot was provided, take one first to understand the current visual state",
-                "2. Use eval to inspect the relevant DOM structure",
+                "2. Use __gosta.tree() or __gosta.measure() to understand the DOM structure",
                 "3. Make your changes — prefer set_css for styling, eval for DOM/structural changes",
-                "4. Take a verification screenshot to confirm the result looks correct",
-                "5. If something looks off, iterate",
+                "4. Take a verification screenshot with `measure` selectors for the elements you changed",
+                "   - Do NOT trust screenshots alone for sizes — always check the measurements",
+                "5. If measurements don't match expectations, iterate",
                 "",
-                "Keep your JS concise. Prefer targeted querySelector over broad DOM traversal.",
+                "Keep your JS concise. Use the __gosta helpers instead of writing measurement boilerplate.",
               ].join("\n")
             : undefined,
           abortController,

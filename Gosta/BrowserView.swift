@@ -117,6 +117,11 @@ final class BrowserState: ObservableObject {
         let config = WKWebViewConfiguration()
         config.preferences.isElementFullscreenEnabled = true
         config.userContentController.add(inspectHandler, name: "gostaInspect")
+        config.userContentController.addUserScript(WKUserScript(
+            source: Self.helperJS,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true
+        ))
         let wv = WKWebView(frame: .zero, configuration: config)
         wv.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15"
         webView = wv
@@ -195,6 +200,74 @@ final class BrowserState: ObservableObject {
         """
         webView.evaluateJavaScript(js) { _, _ in }
     }
+
+    // MARK: - Helper JS (injected via WKUserScript on every page load)
+
+    private static let helperJS = """
+    (function() {
+      if (window.__gosta) return;
+
+      function getStyles(el) {
+        var cs = getComputedStyle(el);
+        return {
+          fontSize: cs.fontSize,
+          fontWeight: cs.fontWeight,
+          color: cs.color,
+          backgroundColor: cs.backgroundColor,
+          padding: cs.padding,
+          margin: cs.margin,
+          display: cs.display,
+          position: cs.position
+        };
+      }
+
+      function measureOne(el) {
+        var r = el.getBoundingClientRect();
+        return Object.assign({
+          tag: el.tagName.toLowerCase(),
+          id: el.id || undefined,
+          className: (el.className && typeof el.className === 'string') ? el.className.trim().split(/\\s+/).slice(0, 3).join(' ') : undefined,
+          width: Math.round(r.width),
+          height: Math.round(r.height),
+          x: Math.round(r.x),
+          y: Math.round(r.y)
+        }, getStyles(el));
+      }
+
+      window.__gosta = {
+        measure: function(sel) {
+          var el = document.querySelector(sel);
+          if (!el) return { error: 'not found: ' + sel };
+          return measureOne(el);
+        },
+
+        measureAll: function(sel) {
+          var els = document.querySelectorAll(sel);
+          return Array.from(els).map(function(el) { return measureOne(el); });
+        },
+
+        tree: function(sel, depth) {
+          depth = depth || 2;
+          var root = sel ? document.querySelector(sel) : document.body;
+          if (!root) return { error: 'not found: ' + sel };
+          function walk(el, d) {
+            var r = el.getBoundingClientRect();
+            var node = {
+              tag: el.tagName.toLowerCase(),
+              id: el.id || undefined,
+              className: (el.className && typeof el.className === 'string') ? el.className.trim().split(/\\s+/).slice(0, 2).join(' ') : undefined,
+              size: Math.round(r.width) + 'x' + Math.round(r.height)
+            };
+            if (d > 0 && el.children.length) {
+              node.children = Array.from(el.children).slice(0, 20).map(function(c) { return walk(c, d - 1); });
+            }
+            return node;
+          }
+          return walk(root, depth);
+        }
+      };
+    })();
+    """
 
     /// Evaluate JavaScript in the live page and return the result (or error) via callback.
     func evaluateJS(_ code: String, completion: @escaping (_ result: String?, _ error: String?) -> Void) {
