@@ -201,30 +201,42 @@ struct ContentView: View {
         input = ""
 
         var browserContext: [String: Any]?
-        if let browser = browserWindowController, browser.isVisible {
-            let currentURL = browser.browserState.currentURL?.absoluteString ?? ""
-            browserContext = [
-                "open": true,
-                "url": currentURL,
-                "title": browser.browserState.pageTitle
-            ]
-            if let prev = lastSentURL, prev != currentURL {
-                browserContext?["previousURL"] = prev
-                let short = URL(string: currentURL)?.host ?? currentURL
-                backend.messages.append(ChatMessage(role: .system, content: "Navigated to \(short)"))
-            }
-            lastSentURL = currentURL
-            if let el = browser.browserState.selectedElement {
-                browserContext?["selectedElement"] = [
-                    "selector": el.selector,
-                    "tagName": el.tagName,
-                    "outerHTML": el.outerHTML
-                ]
-                browser.browserState.selectedElement = nil
-            }
+        guard let browser = browserWindowController, browser.isVisible else {
+            backend.send(prompt: trimmed, workingDir: workingDir)
+            return
         }
 
-        backend.send(prompt: trimmed, workingDir: workingDir, browserContext: browserContext)
+        let currentURL = browser.browserState.currentURL?.absoluteString ?? ""
+        browserContext = [
+            "open": true,
+            "url": currentURL,
+            "title": browser.browserState.pageTitle
+        ]
+        if let prev = lastSentURL, prev != currentURL {
+            browserContext?["previousURL"] = prev
+            let short = URL(string: currentURL)?.host ?? currentURL
+            backend.messages.append(ChatMessage(role: .system, content: "Navigated to \(short)"))
+        }
+        lastSentURL = currentURL
+        if let el = browser.browserState.selectedElement {
+            browserContext?["selectedElement"] = [
+                "selector": el.selector,
+                "tagName": el.tagName,
+                "outerHTML": el.outerHTML
+            ]
+            browser.browserState.selectedElement = nil
+        }
+
+        // Auto-screenshot: capture the current page before sending
+        let screenshotPath = "/tmp/gosta-auto-screenshot.png"
+        browserState.takeScreenshot(to: screenshotPath) { path, _ in
+            DispatchQueue.main.async {
+                if let path {
+                    browserContext?["screenshotPath"] = path
+                }
+                self.backend.send(prompt: trimmed, workingDir: self.workingDir, browserContext: browserContext)
+            }
+        }
     }
 
     private func clearContext() {

@@ -173,25 +173,27 @@ wss.on("connection", (ws) => {
       const abortController = new AbortController();
       activeControllers.set(id, abortController);
 
-      // Prepend browser hint when the browser window is open
+      // Prepend browser context when the browser window is open
       let fullPrompt = prompt;
       if (browserContext?.open) {
         const page = browserContext.title || browserContext.url || "unknown page";
-        let hint =
-          `[The user has a web browser open showing "${page}". ` +
-          `Use the mcp__browser__eval tool to evaluate JavaScript in the page — ` +
-          `you can read DOM state, modify elements, extract data, etc. ` +
-          `The return value of the JS expression is sent back to you.]`;
+        let hint = `[Browser is showing "${page}".`;
 
         if (browserContext.previousURL) {
-          hint +=
-            `\n[The user navigated here from ${browserContext.previousURL}.]`;
+          hint += ` Navigated here from ${browserContext.previousURL}.`;
         }
+
+        // Auto-screenshot: if a screenshot path is provided, tell Claude about it
+        if (browserContext.screenshotPath) {
+          hint += ` A screenshot of the current page has been saved to ${browserContext.screenshotPath} — read it first to understand the visual layout.`;
+        }
+
+        hint += `]`;
 
         if (browserContext.selectedElement) {
           const el = browserContext.selectedElement;
           hint +=
-            `\n\n[The user has selected this element on the page:\n` +
+            `\n[The user has selected this element:\n` +
             `Selector: ${el.selector}\n` +
             `HTML: ${el.outerHTML}]`;
         }
@@ -213,6 +215,22 @@ wss.on("connection", (ws) => {
             "mcp__browser__screenshot",
           ],
           mcpServers: { browser: browserServer },
+          appendSystemPrompt: browserContext?.open
+            ? [
+                "You are a browser assistant. You have access to a live browser via two tools:",
+                "- mcp__browser__eval: evaluate JS in the page (read DOM, modify elements, extract data)",
+                "- mcp__browser__screenshot: save a screenshot to a given path, then Read it to see the page",
+                "",
+                "Workflow for making visual changes:",
+                "1. If no screenshot was provided, take one first to understand the current visual state",
+                "2. Use eval to inspect the relevant DOM structure",
+                "3. Make your changes via eval",
+                "4. Take a verification screenshot to confirm the result looks correct",
+                "5. If something looks off, iterate",
+                "",
+                "Keep your JS concise. Prefer targeted querySelector over broad DOM traversal.",
+              ].join("\n")
+            : undefined,
           abortController,
           executable: BUNDLED_NODE,
         };
