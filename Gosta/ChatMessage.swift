@@ -7,6 +7,7 @@ struct ChatMessage: Identifiable {
     var toolName: String?
     var toolInput: String?
     var isCollapsed: Bool = false
+    var imagePath: String?
 
     enum Role {
         case user

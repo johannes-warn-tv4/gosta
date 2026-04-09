@@ -433,17 +433,32 @@ final class BackendService: ObservableObject {
 
             for block in content {
                 if block["type"] as? String == "tool_result" {
-                    let resultContent = block["content"] as? String ?? ""
+                    // Content can be a string or an array of content blocks
+                    let resultContent: String
+                    if let str = block["content"] as? String {
+                        resultContent = str
+                    } else if let parts = block["content"] as? [[String: Any]] {
+                        resultContent = parts.compactMap { $0["text"] as? String }.joined()
+                    } else {
+                        resultContent = ""
+                    }
+
                     // Truncate long outputs
                     let truncated = resultContent.count > 500
                         ? String(resultContent.prefix(500)) + "\n... (truncated)"
                         : resultContent
 
                     if !truncated.isEmpty {
+                        // Detect screenshot results and attach the image path
+                        var imgPath: String?
+                        if resultContent.hasPrefix("Screenshot saved to ") {
+                            imgPath = String(resultContent.dropFirst("Screenshot saved to ".count))
+                        }
                         messages.append(ChatMessage(
                             role: .toolResult,
                             content: truncated,
-                            isCollapsed: resultContent.count > 200
+                            isCollapsed: imgPath == nil && resultContent.count > 200,
+                            imagePath: imgPath
                         ))
                     }
                 }

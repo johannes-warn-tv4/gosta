@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 struct MessageView: View {
     let message: ChatMessage
@@ -88,29 +89,43 @@ struct MessageView: View {
 
     private var toolResultRow: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button(action: { withAnimation(.easeInOut(duration: 0.15)) { isExpanded.toggle() } }) {
-                HStack(spacing: 4) {
-                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 9))
-                    Text("Output")
-                        .font(.system(.caption, design: .monospaced))
-                    Text("(\(message.content.count) chars)")
-                        .font(.system(.caption2, design: .monospaced))
-                        .foregroundStyle(.tertiary)
-                }
-                .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-
-            if isExpanded {
-                Text(message.content)
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(.secondary)
-                    .textSelection(.enabled)
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(.controlBackgroundColor))
+            if let path = message.imagePath,
+               let nsImage = NSImage(contentsOfFile: path) {
+                // Screenshot preview
+                Image(nsImage: nsImage)
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxHeight: 200)
                     .cornerRadius(6)
+                    .onTapGesture {
+                        NSWorkspace.shared.open(URL(fileURLWithPath: path))
+                    }
+                    .help("Click to open in Preview")
+            } else {
+                Button(action: { withAnimation(.easeInOut(duration: 0.15)) { isExpanded.toggle() } }) {
+                    HStack(spacing: 4) {
+                        Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 9))
+                        Text("Output")
+                            .font(.system(.caption, design: .monospaced))
+                        Text("(\(message.content.count) chars)")
+                            .font(.system(.caption2, design: .monospaced))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+
+                if isExpanded {
+                    Text(message.content)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                        .padding(8)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(.controlBackgroundColor))
+                        .cornerRadius(6)
+                }
             }
         }
         .padding(.horizontal, 40)
