@@ -129,12 +129,15 @@ struct ContentView: View {
 
     // MARK: - Input
 
+    @FocusState private var inputFocused: Bool
+
     private var inputBar: some View {
-        HStack(spacing: 12) {
+        HStack(alignment: .bottom, spacing: 8) {
             TextField("Ask Claude...", text: $input, axis: .vertical)
                 .textFieldStyle(.plain)
                 .font(.system(.body, design: .monospaced))
                 .lineLimit(1...5)
+                .focused($inputFocused)
                 .onSubmit {
                     if !NSEvent.modifierFlags.contains(.shift) {
                         sendMessage()
@@ -159,6 +162,8 @@ struct ContentView: View {
             }
         }
         .padding(16)
+        .contentShape(Rectangle())
+        .onTapGesture { inputFocused = true }
     }
 
     // MARK: - Debug log
