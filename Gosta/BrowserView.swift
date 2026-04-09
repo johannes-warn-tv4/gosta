@@ -110,6 +110,7 @@ final class BrowserState: ObservableObject {
 
     let webView: WKWebView
     private let inspectHandler = InspectMessageHandler()
+    private var urlObservation: NSKeyValueObservation?
 
     init() {
         let config = WKWebViewConfiguration()
@@ -122,6 +123,16 @@ final class BrowserState: ObservableObject {
         inspectHandler.onSelect = { [weak self] element in
             self?.selectedElement = element
             self?.isInspecting = false
+        }
+
+        // KVO on url catches pushState/replaceState changes (SPAs)
+        urlObservation = wv.observe(\.url, options: .new) { [weak self] webView, _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.currentURL = webView.url
+                self.urlString = webView.url?.absoluteString ?? ""
+                self.pageTitle = webView.title ?? self.pageTitle
+            }
         }
     }
 

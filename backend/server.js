@@ -177,6 +177,11 @@ wss.on("connection", (ws) => {
           `you can read DOM state, modify elements, extract data, etc. ` +
           `The return value of the JS expression is sent back to you.]`;
 
+        if (browserContext.previousURL) {
+          hint +=
+            `\n[The user navigated here from ${browserContext.previousURL}.]`;
+        }
+
         if (browserContext.selectedElement) {
           const el = browserContext.selectedElement;
           hint +=

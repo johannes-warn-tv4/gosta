@@ -5,6 +5,7 @@ struct ContentView: View {
     @State private var input = ""
     @State var workingDir: String
     @State private var showingLog = false
+    @State private var lastSentURL: String?
     var browserWindowController: BrowserWindowController?
     @ObservedObject var browserState: BrowserState
 
@@ -193,11 +194,18 @@ struct ContentView: View {
 
         var browserContext: [String: Any]?
         if let browser = browserWindowController, browser.isVisible {
+            let currentURL = browser.browserState.currentURL?.absoluteString ?? ""
             browserContext = [
                 "open": true,
-                "url": browser.browserState.currentURL?.absoluteString ?? "",
+                "url": currentURL,
                 "title": browser.browserState.pageTitle
             ]
+            if let prev = lastSentURL, prev != currentURL {
+                browserContext?["previousURL"] = prev
+                let short = URL(string: currentURL)?.host ?? currentURL
+                backend.messages.append(ChatMessage(role: .system, content: "Navigated to \(short)"))
+            }
+            lastSentURL = currentURL
             if let el = browser.browserState.selectedElement {
                 browserContext?["selectedElement"] = [
                     "selector": el.selector,
